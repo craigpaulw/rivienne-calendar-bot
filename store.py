@@ -35,8 +35,10 @@ CREATE TABLE IF NOT EXISTS resets(
 CREATE TABLE IF NOT EXISTS job_choice(
   user_id INTEGER PRIMARY KEY, job TEXT, biome TEXT, chosen_at TEXT);
 CREATE TABLE IF NOT EXISTS job_scenes(
-  user_id INTEGER, job TEXT, partner_id INTEGER, week TEXT, thread_id INTEGER, at TEXT,
-  PRIMARY KEY(user_id, job, partner_id, week));
+  id INTEGER PRIMARY KEY, user_id INTEGER, job TEXT, partner_id INTEGER, week TEXT,
+  thread_id INTEGER, shrine TEXT, at TEXT, legacy INTEGER DEFAULT 0);
+CREATE UNIQUE INDEX IF NOT EXISTS job_scenes_one_a_week ON job_scenes(user_id, week)
+  WHERE legacy = 0;
 CREATE TABLE IF NOT EXISTS job_claims(
   id INTEGER PRIMARY KEY, message_id INTEGER, thread_id INTEGER, claimant INTEGER,
   job TEXT, created_at TEXT, passed INTEGER DEFAULT 0);
@@ -45,6 +47,9 @@ CREATE TABLE IF NOT EXISTS job_presses(
 CREATE TABLE IF NOT EXISTS job_tells(
   user_id INTEGER, shrine TEXT, tell_id TEXT, rank INTEGER, at TEXT,
   PRIMARY KEY(user_id, shrine, tell_id));
+CREATE TABLE IF NOT EXISTS debts(
+  id INTEGER PRIMARY KEY, fixer INTEGER, debtor INTEGER, helped TEXT, status TEXT,
+  handed_to INTEGER, channel_id INTEGER, message_id INTEGER, created_at TEXT, closed_at TEXT);
 """
 
 # Columns added after the database was already live. CREATE TABLE IF NOT EXISTS will not add a
@@ -53,6 +58,7 @@ ADDED_COLUMNS = [
     ("job_choice", "shrine", "TEXT"),
     ("job_scenes", "shrine", "TEXT"),
     ("job_claims", "shrine", "TEXT"),
+    ("job_tells", "job", "TEXT"),
 ]
 
 
@@ -65,9 +71,36 @@ class Store:
         self.path = path
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
+        self._rebuild_job_scenes()
         self.db.executescript(SCHEMA)
         self.db.commit()
         self._migrate()
+
+    def _rebuild_job_scenes(self):
+        """v5 keyed job_scenes on (user, Job, partner, week): one scene a week per partner.
+        The rule is now one witnessed Job scene a week for the character, whichever Job, so
+        the key is (user, week). A key cannot be changed with ALTER TABLE, so the old table is
+        rebuilt, in one transaction, and no row is lost: the first scene of each week keeps
+        the week, and any other scene already counted that week is kept as legacy, so
+        progress a player has already earned stands."""
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(job_scenes)")}
+        if not cols or "legacy" in cols:
+            return
+        has_shrine = "shrine" in cols
+        with self.db:
+            self.db.execute("ALTER TABLE job_scenes RENAME TO job_scenes_v5")
+            self.db.execute(
+                "CREATE TABLE job_scenes(id INTEGER PRIMARY KEY, user_id INTEGER, job TEXT, "
+                "partner_id INTEGER, week TEXT, thread_id INTEGER, shrine TEXT, at TEXT, "
+                "legacy INTEGER DEFAULT 0)")
+            self.db.execute(
+                "INSERT INTO job_scenes(user_id,job,partner_id,week,thread_id,shrine,at,legacy) "
+                f"SELECT user_id,job,partner_id,week,thread_id,{'shrine' if has_shrine else "''"},"
+                "at,1 FROM job_scenes_v5 ORDER BY at")
+            self.db.execute(
+                "UPDATE job_scenes SET legacy=0 WHERE id IN "
+                "(SELECT MIN(id) FROM job_scenes GROUP BY user_id, week)")
+            self.db.execute("DROP TABLE job_scenes_v5")
 
     def _migrate(self):
         for table, column, decl in ADDED_COLUMNS:
@@ -242,24 +275,34 @@ class Store:
         self.db.execute("DELETE FROM job_choice WHERE user_id=?", (user,))
         self.db.commit()
 
-    def job_scene_count(self, user, job, per_scene=True, shrine=None):
-        """Witnessed Job scenes in this Job. per_scene counts distinct scenes; otherwise
-        it counts partner-weeks, so one scene with three witnesses counts three.
-        Pass shrine to count only the scenes credited to one shrine."""
-        col = "COUNT(DISTINCT thread_id)" if per_scene else "COUNT(*)"
-        q = f"SELECT {col} c FROM job_scenes WHERE user_id=? AND job=?"
+    def job_scene_count(self, user, job, shrine=None):
+        """Witnessed Job scenes in this Job. One scene thread is one scene, however many
+        players witnessed it. Pass shrine to count only the scenes credited to one shrine."""
+        q = "SELECT COUNT(DISTINCT thread_id) c FROM job_scenes WHERE user_id=? AND job=?"
         args = [user, job]
         if shrine is not None:
             q += " AND shrine=?"
             args.append(shrine)
         return self.db.execute(q, args).fetchone()["c"]
 
-    def add_job_scene(self, user, job, partner, week, thread_id, shrine=""):
-        """True if this partner-week was free, False if the pair already counted that week.
+    def week_used(self, user, week):
+        """The Job scene this character already counted this week, or None."""
+        return self.db.execute(
+            "SELECT * FROM job_scenes WHERE user_id=? AND week=? AND legacy=0",
+            (user, week)).fetchone()
 
-        The weekly cap is per partner per week and the shrine is deliberately NOT part of the
-        key: a Warden who switches shrine mid-week must not be able to count the same partner
-        twice. The shrine is recorded so the scene credits the track being tended."""
+    def thread_counted(self, user, thread_id):
+        return self.db.execute(
+            "SELECT 1 FROM job_scenes WHERE user_id=? AND thread_id=?",
+            (user, thread_id)).fetchone() is not None
+
+    def add_job_scene(self, user, job, partner, week, thread_id, shrine=""):
+        """True if the character's week was free, False if it already counted a Job scene.
+
+        One witnessed Job scene a week for the character, whichever Job it counts towards and
+        whoever witnessed it. The shrine is deliberately not part of the key either, so a
+        Warden who switches shrine mid-week cannot count twice. The partner, Job and shrine
+        are still recorded, for showing progress and crediting the right track."""
         try:
             self.db.execute(
                 "INSERT INTO job_scenes(user_id,job,partner_id,week,thread_id,shrine,at) "
@@ -270,35 +313,39 @@ class Store:
         except sqlite3.IntegrityError:
             return False
 
-    def shrine_history(self, user, job, per_scene=True):
+    def shrine_history(self, user, job):
         """Scenes per shrine, so a Warden's other tracks keep their rank."""
-        col = "COUNT(DISTINCT thread_id)" if per_scene else "COUNT(*)"
         return {r["shrine"]: r["c"] for r in self.db.execute(
-            f"SELECT shrine, {col} c FROM job_scenes WHERE user_id=? AND job=? "
+            f"SELECT shrine, COUNT(DISTINCT thread_id) c FROM job_scenes WHERE user_id=? AND job=? "
             f"AND shrine IS NOT NULL AND shrine != '' GROUP BY shrine", (user, job))}
 
     # tells
-    def add_tell(self, user, shrine, tell_id, rank):
+    def add_tell(self, user, shrine, tell_id, rank, job=""):
+        """A tell, for good. shrine is set for a Shrinewarden tell, job for any other Job's."""
         try:
-            self.db.execute("INSERT INTO job_tells(user_id,shrine,tell_id,rank,at) VALUES(?,?,?,?,?)",
-                            (user, shrine, tell_id, rank, now_iso()))
+            self.db.execute(
+                "INSERT INTO job_tells(user_id,shrine,tell_id,rank,at,job) VALUES(?,?,?,?,?,?)",
+                (user, shrine or "", tell_id, rank, now_iso(), job or ""))
             self.db.commit()
             return True
         except sqlite3.IntegrityError:
             return False
 
-    def tells(self, user, shrine=None):
+    def tells(self, user, shrine=None, job=None):
         q = "SELECT * FROM job_tells WHERE user_id=?"
         args = [user]
         if shrine is not None:
             q += " AND shrine=?"
             args.append(shrine)
+        if job is not None:
+            q += " AND job=?"
+            args.append(job)
         return self.db.execute(q + " ORDER BY at", args).fetchall()
 
     def job_history(self, user):
         """Every Job this Trainer has scenes in, so progress in a Job they left is kept."""
         return self.db.execute(
-            "SELECT job, COUNT(DISTINCT thread_id) scenes, COUNT(*) pairs "
+            "SELECT job, COUNT(DISTINCT thread_id) scenes "
             "FROM job_scenes WHERE user_id=? GROUP BY job ORDER BY job", (user,)).fetchall()
 
     def new_job_claim(self, thread_id, claimant, job, shrine=""):
@@ -342,6 +389,44 @@ class Store:
     def job_presses(self, cid):
         return [(r["user_id"], bool(r["counts"])) for r in
                 self.db.execute("SELECT user_id,counts FROM job_presses WHERE claim_id=?", (cid,))]
+
+    # Fixer debts, posted to the Board
+    def add_debt(self, fixer, debtor, helped):
+        cur = self.db.execute(
+            "INSERT INTO debts(fixer,debtor,helped,status,created_at) VALUES(?,?,?,?,?)",
+            (fixer, debtor, helped, "owed", now_iso()))
+        self.db.commit()
+        return cur.lastrowid
+
+    def set_debt_message(self, did, channel_id, message_id):
+        self.db.execute("UPDATE debts SET channel_id=?, message_id=? WHERE id=?",
+                        (channel_id, message_id, did))
+        self.db.commit()
+
+    def debt(self, did):
+        return self.db.execute("SELECT * FROM debts WHERE id=?", (did,)).fetchone()
+
+    def close_debt(self, did, status, handed_to=None):
+        self.db.execute("UPDATE debts SET status=?, handed_to=?, closed_at=? WHERE id=?",
+                        (status, handed_to, now_iso(), did))
+        self.db.commit()
+
+    def hand_on_debt(self, did, new_holder):
+        """The Fixer repays someone by handing on a debt owed to them: the new holder is the
+        one now owed, and the debt stays open."""
+        self.db.execute("UPDATE debts SET handed_to=? WHERE id=?", (new_holder, did))
+        self.db.commit()
+
+    def debts_held(self, user):
+        """Open debts owed to this player: ones they brokered and still hold, and ones handed
+        on to them."""
+        return self.db.execute(
+            "SELECT * FROM debts WHERE status='owed' AND "
+            "((fixer=? AND handed_to IS NULL) OR handed_to=?) ORDER BY id", (user, user)).fetchall()
+
+    def debts_owed_by(self, user):
+        return self.db.execute(
+            "SELECT * FROM debts WHERE status='owed' AND debtor=? ORDER BY id", (user,)).fetchall()
 
     # reset a retired Trainer
     def reset_user(self, user, by):

@@ -136,22 +136,112 @@ def claim_passes(presses, claimant: int) -> bool:
     return any(uid != claimant and counts for uid, counts in presses)
 
 
-def job_rank(scenes: int) -> int:
-    """Which rank a count of witnessed Job scenes has reached: 1, 2 or 3."""
-    if scenes >= JOB_RANK3:
+def job_rank(scenes: int, thresholds=None) -> int:
+    """Which rank a count of witnessed Job scenes has reached: 1, 2 or 3.
+    thresholds = (rank 2, Master); the defaults are 8 and 32."""
+    r2, r3 = thresholds or (JOB_RANK2, JOB_RANK3)
+    if scenes >= r3:
         return 3
-    if scenes >= JOB_RANK2:
+    if scenes >= r2:
         return 2
     return 1
 
 
-def job_next(scenes: int):
+def job_next(scenes: int, thresholds=None):
     """(scenes still needed, the rank it brings), or None at Master."""
-    if scenes < JOB_RANK2:
-        return JOB_RANK2 - scenes, 2
-    if scenes < JOB_RANK3:
-        return JOB_RANK3 - scenes, 3
+    r2, r3 = thresholds or (JOB_RANK2, JOB_RANK3)
+    if scenes < r2:
+        return r2 - scenes, 2
+    if scenes < r3:
+        return r3 - scenes, 3
     return None
+
+
+# Homegrown Settled In (Class Level 3): Jobs in the declared home region rank up faster.
+HOMEGROWN_RANK2 = 6
+HOMEGROWN_RANK3 = 24
+HOMEGROWN_CLASS = "Homegrown"
+SETTLED_IN_LEVEL = 3
+
+# The four home regions and the biomes in each, from All about Rivienne.
+REGIONS = {
+    "Greenland": ["Woods", "Marsh", "Hill"],
+    "Coastland": ["Beach", "Glacier", "Tropics"],
+    "Hardland": ["Mountain", "Volcano", "Desert"],
+    "Urban": ["City"],
+}
+
+
+def job_biomes(where: str, biome: str = "", shrine: str = ""):
+    """The biomes a Job is done in, or None for a Job done anywhere.
+
+    A Shrinewarden is done at the shrine it tends, an Innkeeper in the biome it chose, and
+    every other Job where its Where says. 'Anywhere but City' is every biome except City."""
+    if shrine:
+        return set(SHRINES.get(shrine, []))
+    if biome:
+        return {biome}
+    w = (where or "").strip().lower()
+    if w.startswith("anywhere but"):
+        left = {p.strip().lower() for p in w[len("anywhere but"):].split(",")}
+        return {b for b in BIOMES if b.lower() not in left}
+    if w.startswith("anywhere"):
+        return None
+    if "biome of your choice" in w:
+        return set()          # an Innkeeper who has not chosen yet is in no region
+    return {p.strip() for p in (where or "").split(",") if p.strip() in BIOMES}
+
+
+def job_in_region(region: str, where: str, biome: str = "", shrine: str = "") -> bool:
+    """True if the Job counts as in the home region for Settled In. A Job done anywhere is
+    done in the home region too, so it counts."""
+    home = set(REGIONS.get(region, []))
+    if not home:
+        return False
+    places = job_biomes(where, biome, shrine)
+    if places is None:
+        return True
+    return bool(places & home)
+
+
+def settled_in(cls: str, level, region: str) -> bool:
+    try:
+        lv = int(str(level).strip() or 0)
+    except ValueError:
+        lv = 0
+    return (cls or "").strip().lower() == HOMEGROWN_CLASS.lower() and lv >= SETTLED_IN_LEVEL \
+        and region in REGIONS
+
+
+# The seven groups of three. The Game Data tab has no group column, so the grouping lives
+# here; a Job missing from it simply shows no group.
+JOB_GROUPS = {
+    "Stage": ["Caller", "Costumer", "Builder"],
+    "Arts": ["Writer", "Artist", "Musician"],
+    "Spirit": ["Mystic", "Shrinewarden", "Gravekeeper"],
+    "Shadows": ["Bookmaker", "Smuggler", "Fixer"],
+    "Service": ["Coastguard", "Officer", "Envoy"],
+    "Field": ["Ranger", "Skywatcher", "Researcher"],
+    "Hearth": ["Nurse", "Rancher", "Innkeeper"],
+}
+GROUP_LINES = {
+    "Stage": "Stage Jobs shape the live moment.",
+    "Arts": "Arts Jobs make things that last.",
+}
+
+
+def job_group(name: str) -> str:
+    low = (name or "").strip().lower()
+    return next((g for g, js in JOB_GROUPS.items() if low in (j.lower() for j in js)), "")
+
+
+# Job names that are gone. Their Discord roles are taken off anybody still wearing one, and
+# no output may print them.
+RETIRED_JOBS = ["Merchant", "Courier", "Gardener", "Ballsmith", "Mountaineer", "Safety Officer",
+                "Archaeologist", "Chef", "Press", "Constable", "Collector", "Stagehand",
+                "HR Manager", "Steward"]
+
+FIXER_JOB = "Fixer"
 
 
 # The four shrines and the biomes each stands in. The Sea Shrine is one shrine with two
@@ -178,7 +268,8 @@ def shrine_label(shrine: str) -> str:
 
 
 def tells_due(rank: int) -> int:
-    """Tells a Warden is owed at a shrine: none at Novice, one at Tender, two at Elder."""
+    """Tells owed for a Job, or a Warden at one shrine: none at rank 1, one at rank 2, two at
+    Master."""
     return max(0, rank - 1)
 
 

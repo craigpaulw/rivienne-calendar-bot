@@ -1,4 +1,4 @@
-"""Tests for the Job list, the rank thresholds and the once-a-week-per-partner cap."""
+"""Tests for the Job list, the rank thresholds and the one-scene-a-week cap."""
 import csv
 import io
 import os
@@ -9,41 +9,37 @@ import jobs
 import logic
 from store import Store
 
-# A faithful slice of the Game Data tab: the note row, the header, the twenty Jobs,
+# A faithful slice of the Game Data tab: the note row, the header, the twenty-one Jobs,
 # then a blank row and whatever follows. Only the columns the bot reads are filled in.
-HEADER_NOTE = "Jobs - the twenty, fixed. Rank names are the Job's own;"
-ROWS = [
-    ["", "", "", "", "", "", "", ""],
-    [HEADER_NOTE, "", "", "", "", "", "", ""],
-    ["Job", "Where", "Rank 1", "Rank 2", "Master", "Master effect", "Remit", "Chronicle entry"],
-    ["Press", "Anywhere", "Stringer", "Correspondent", "Editor", "e", "r", "Yes"],
-    ["Artist", "Anywhere", "Sketcher", "Painter", "Laureate", "e", "r", "Yes"],
-    ["Nurse", "Anywhere", "Aide", "Attendant", "Physician", "e", "r", "Yes"],
-    ["Stagehand", "Anywhere", "Hand", "Rigger", "Stage Master", "e", "r", "No"],
+HEADER_NOTE = "Jobs - the twenty-one, fixed. Rank names are the Job's own;"
+BOARD = "Post it to the Board; it does not go in the Chronicle."
+JOB_ROWS = [
+    ["Builder", "Anywhere", "Hand", "Rigger", "Master Builder", BOARD, "r", "No"],
     ["Costumer", "Anywhere", "Cutter", "Tailor", "Designer", "e", "r", "Yes"],
-    ["Caller", "Anywhere", "Bell", "Voice", "Herald", "e", "r", "No"],
-    ["Chef", "Anywhere", "Pot-washer", "Cook", "Head Cook", "e", "r", "Yes"],
-    ["Mystic", "Anywhere", "Reader", "Diviner", "Oracle", "e", "r", "Yes"],
-    ["Skywatcher", "Anywhere", "Watch", "Weatherwise", "Stormcaller", "e", "r", "No"],
-    ["Coastguard", "Beach, Glacier, Tropics, Marsh", "Crew", "Coxswain", "Lifesaver", "e", "r", "Yes"],
-    ["Ranger", "Anywhere but City", "Apprentice", "Tracker", "Old Hand", "e", "r", "Yes"],
+    ["Caller", "Anywhere", "Bell", "Voice", "Herald", "e", "r", "Yes"],
+    ["Writer", "Anywhere", "Scribbler", "Author", "Biographer", "e", "r", "Yes"],
+    ["Artist", "Anywhere", "Sketcher", "Maker", "Laureate", "e", "r", "Yes"],
+    ["Musician", "Anywhere", "Busker", "Accompanist", "Bandleader", BOARD, "r", "No"],
+    ["Mystic", "Anywhere", "Reader", "Medium", "Oracle", "e", "r", "Yes"],
     ["Shrinewarden", "Hill, Beach, Glacier, Volcano, Desert", "Novice", "Tender", "Elder", "e", "r", "Yes"],
-    ["Mountaineer", "Hill, Glacier, Mountain, Volcano", "Porter", "Guide", "Pathfinder", "e", "r", "Yes"],
-    ["Archaeologist", "Woods, Hill, Mountain, Volcano, Desert", "Sifter", "Digger", "Old Bones", "e", "r", "Yes"],
+    ["Gravekeeper", "Anywhere", "Gravedigger", "Sexton", "Keeper", "e", "r", "Yes"],
+    ["Bookmaker", "Anywhere", "Chalker", "Layer", "Banker",
+     "Post the odds to the Board. It does not go in the Chronicle.", "r", "No"],
+    ["Smuggler", "Anywhere", "Mule", "Runner", "Free Trader", "Nothing is written down.", "r", "No"],
+    ["Fixer", "Anywhere", "Go-Between", "Associate", "Patron", BOARD, "r", "No"],
+    ["Coastguard", "Beach, Glacier, Tropics, Marsh", "Deckhand", "Bosun", "Captain", "e", "r", "Yes"],
+    ["Officer", "Anywhere", "Cadet", "Sergeant", "Inspector", "e", "r", "Yes"],
+    ["Envoy", "Anywhere", "Page", "Emissary", "Ambassador", "e", "r", "Yes"],
+    ["Ranger", "Anywhere but City", "Apprentice", "Tracker", "Old Hand", "Nothing is written down.", "r", "No"],
+    ["Skywatcher", "Anywhere", "Watch", "Weatherwise", "Stormcaller", BOARD, "r", "No"],
     ["Researcher", "Anywhere", "Assistant", "Fellow", "Chair", "e", "r", "Yes"],
-    ["Rancher", "Woods, Hill, City", "Yardhand", "Groom", "Master of the Yard", "e", "r", "No"],
-    ["Safety Officer", "Anywhere", "Spotter", "Inspector", "Chief Inspector", "e", "r", "Yes"],
-    ["HR Manager", "Anywhere", "Clerk", "Recruiter", "Head of People", "e", "r", "Yes"],
-    ["Musician", "Anywhere", "Busker", "Accompanist", "Bandleader", "e", "r", "No"],
+    ["Nurse", "Anywhere", "Aide", "Attendant", "Physician", "e", "r", "Yes"],
+    ["Rancher", "Woods, Hill, City", "Yardhand", "Groom", "Yardmaster", "Nothing is written down.", "r", "No"],
     ["Innkeeper", "One biome of your choice", "Doorkeeper", "Housekeeper", "Host", "e", "r", "Yes"],
-    [],
-    ["Bond shapes", "", "", "", "", "", "", ""],
-    ["Rival (mutual, any Trainer)", "", "", "", "", "", "", ""],
-    [],
-    ["Shrine Tells - sixteen tiny quirks, four per shrine. Flavour only."],
-    ["Shrine", "Tell id", "Tell"],
+]
+SHRINE_TELLS = [
     ["Thunder", "T1", "In a storm, an Electric-type sometimes turns up nearby."],
-    ["Thunder", "T2", "Their hair lifts and stirs during a storm."],
+    ["Thunder", "T2", "A faint crackling noise sometimes sounds around them."],
     ["Thunder", "T3", "Lightning rarely seems to land near them."],
     ["Thunder", "T4", "Door handles spark at them more than at anyone else."],
     ["Ice", "I1", "In cold weather they often find a frosted gift at their door."],
@@ -51,7 +47,7 @@ ROWS = [
     ["Ice", "I3", "Their breath fogs less than other people's."],
     ["Ice", "I4", "They rarely slip on ice."],
     ["Sea", "S1", "A seabird is often overhead, even in the Desert."],
-    ["Sea", "S2", "They always seem to know which way the tide is turning."],
+    ["Sea", "S2", "They often seem to know which way the tide is turning."],
     ["Sea", "S3", "A faint salt smell clings to them, even in the Desert."],
     ["Sea", "S4", "Plain water tastes faintly of the sea to them."],
     ["Fire", "F1", "Their campfires rarely go out overnight."],
@@ -59,9 +55,38 @@ ROWS = [
     ["Fire", "F3", "Their hands are always warm to the touch."],
     ["Fire", "F4", "Candles and lamps seem to burn brighter around them."],
 ]
+CODES = {"Builder": "BLD", "Costumer": "COS", "Caller": "CAL", "Writer": "WRI", "Artist": "ART",
+         "Musician": "MUS", "Mystic": "MYS", "Gravekeeper": "GRV", "Bookmaker": "BOK",
+         "Smuggler": "SMU", "Fixer": "FIX", "Coastguard": "COA", "Officer": "OFF",
+         "Envoy": "ENV", "Ranger": "RAN", "Skywatcher": "SKY", "Researcher": "RES",
+         "Nurse": "NUR", "Rancher": "RCH", "Innkeeper": "INN"}
+KINDS = ["Companion", "Sense", "World", "Mark"]
+JOB_TELLS = [[job, f"{code}{n}", KINDS[n - 1], f"A {job} quirk, number {n}."]
+             for job, code in CODES.items() for n in range(1, 5)]
+JOB_TELLS[13][3] = "Their footprints often fill in behind them within minutes."   # WRI2
 
-# The five Jobs whose Master effect posts to the Board, or writes nothing.
-NOT_IN_CHRONICLE = {"Stagehand", "Caller", "Skywatcher", "Rancher", "Musician"}
+# The two tells blocks sit side by side, as on the sheet: shrine tells in A to C, Job tells
+# in E to H, sharing rows.
+TELL_ROWS = [["Shrine Tells - sixteen tiny quirks, four per shrine. Flavour only.", "", "", "",
+              "Job Tells - four per Job, one of each of four different types.", "Tell id", "Type",
+              "Tell"],
+             ["Shrine", "Tell id", "Tell", "", "Job", "Tell id", "Type", "Tell"]]
+for n in range(max(len(SHRINE_TELLS), len(JOB_TELLS))):
+    left = SHRINE_TELLS[n] if n < len(SHRINE_TELLS) else ["", "", ""]
+    TELL_ROWS.append(left + [""] + JOB_TELLS[n] if n < len(JOB_TELLS) else left)
+
+ROWS = ([["", "", "", "", "", "", "", ""],
+         [HEADER_NOTE, "", "", "", "", "", "", ""],
+         ["Job", "Where", "Rank 1", "Rank 2", "Master", "Master effect", "Remit", "Chronicle entry"]]
+        + JOB_ROWS
+        + [[], ["Move Tags - the fourteen Tags", "", "", "", "", "", "", ""],
+           ["Tag", "Effect"], ["Fast", "+2 Init Mod"], [], []]
+        + TELL_ROWS)
+
+# The eight Jobs whose Master effect posts to the Board, or writes nothing.
+NOT_IN_CHRONICLE = {"Builder", "Musician", "Bookmaker", "Fixer", "Skywatcher",
+                    "Smuggler", "Ranger", "Rancher"}
+ON_THE_BOARD = {"Builder", "Musician", "Bookmaker", "Fixer", "Skywatcher"}
 
 
 def via_csv(rows):
@@ -73,19 +98,19 @@ def via_csv(rows):
 
 def test_parse():
     d = jobs.parse(via_csv(ROWS))
-    assert len(d.jobs) == 20, len(d.jobs)
-    assert d.names()[0] == "Press" and d.names()[-1] == "Innkeeper"
-    assert d.job("press").name == "Press"            # case-insensitive lookup
+    assert len(d.jobs) == 21, len(d.jobs)
+    assert d.names()[0] == "Builder" and d.names()[-1] == "Innkeeper"
+    assert d.job("writer").name == "Writer"            # case-insensitive lookup
     assert d.job("Nope") is None
     # it stopped at the blank row and did not swallow the Bond shapes below
-    assert "Bond shapes" not in d.names()
+    assert "Move Tags - the fourteen Tags" not in d.names()
     assert not any("Rival" in n for n in d.names())
 
 
 def test_ranks_and_titles():
     d = jobs.parse(via_csv(ROWS))
-    press = d.job("Press")
-    assert (press.title(1), press.title(2), press.title(3)) == ("Stringer", "Correspondent", "Editor")
+    press = d.job("Writer")
+    assert (press.title(1), press.title(2), press.title(3)) == ("Scribbler", "Author", "Biographer")
     assert not press.picks_biome
     assert d.job("Innkeeper").picks_biome
 
@@ -93,9 +118,9 @@ def test_ranks_and_titles():
 def test_where_values():
     d = jobs.parse(via_csv(ROWS))
     anywhere = [j.name for j in d.jobs if j.where == "Anywhere"]
-    assert len(anywhere) == 13, anywhere          # thirteen plainly Anywhere
+    assert len(anywhere) == 16, anywhere          # sixteen plainly Anywhere
     rooted = [j.name for j in d.jobs if j.where != "Anywhere"]
-    assert len(rooted) == 7, rooted               # the other seven are constrained
+    assert len(rooted) == 5, rooted               # the other five are constrained
     assert d.job("Coastguard").where == "Beach, Glacier, Tropics, Marsh"
     # every biome named in a Where is a real biome
     for j in d.jobs:
@@ -108,7 +133,7 @@ def test_where_values():
 def test_header_moves():
     """Inserting rows above the Job block must not break the read."""
     shifted = [["x"] * 7] * 15 + ROWS
-    assert len(jobs.parse(via_csv(shifted)).jobs) == 20
+    assert len(jobs.parse(via_csv(shifted)).jobs) == 21
 
 
 def test_missing_header_is_loud():
@@ -122,21 +147,73 @@ def test_missing_header_is_loud():
 
 def test_tells_parse():
     d = jobs.parse(via_csv(ROWS))
-    assert len(d.tells) == 16, len(d.tells)
+    assert len(d.shrine_tells("Thunder") + d.shrine_tells("Ice") + d.shrine_tells("Sea")
+               + d.shrine_tells("Fire")) == 16
     for shrine in ("Thunder", "Ice", "Sea", "Fire"):
         assert len(d.shrine_tells(shrine)) == 4, shrine
     assert d.tell("T1").shrine == "Thunder"
     assert d.tell("f4").shrine == "Fire"          # ids are matched case-insensitively
     assert d.tell("Z9") is None
     # every id is unique, since ids are the stable key and the wording is not
-    assert len({t.tell_id for t in d.tells}) == 16
+    assert len({t.tell_id for t in d.tells}) == len(d.tells) == 16 + 80
     # the Jobs block is untouched by the tells block below it
-    assert len(d.jobs) == 20
+    assert len(d.jobs) == 21
 
 
 def test_tells_are_found_even_if_rows_move():
     shifted = [["x"] * 8] * 12 + ROWS
-    assert len(jobs.parse(via_csv(shifted)).tells) == 16
+    assert len(jobs.parse(via_csv(shifted)).tells) == 96
+
+
+def test_job_tells_parse():
+    d = jobs.parse(via_csv(ROWS))
+    for j in d.jobs:
+        want = 0 if j.name == "Shrinewarden" else 4
+        assert len(d.job_tells(j.name)) == want, j.name
+    w = d.job_tells("writer")
+    assert [t.tell_id for t in w] == ["WRI1", "WRI2", "WRI3", "WRI4"]
+    assert w[0].kind == "Companion" and w[0].job == "Writer" and w[0].shrine == ""
+    assert d.tell("bld4").job == "Builder"
+    # Job tells never leak into a shrine's list, and shrine tells never into a Job's
+    assert all(t.shrine for t in d.shrine_tells("Thunder"))
+    assert d.shrine_tells("") == []
+
+
+def test_job_tells_found_in_any_column():
+    """The block is found by its title cell, wherever it sits."""
+    rows = [list(r) for r in ROWS]
+    for r in rows:
+        if len(r) > 4:
+            r.insert(4, "")        # push the Job tells one column right
+    assert len(jobs.parse(via_csv(rows)).job_tells("Fixer")) == 4
+
+
+def test_board_kinds():
+    d = jobs.parse(via_csv(ROWS))
+    kinds = d.board_kinds()
+    assert {k.split(" - ")[0] for k in kinds} == ON_THE_BOARD, kinds
+    assert "Fixer - Patron" in kinds
+    for name in ("Smuggler", "Ranger", "Rancher"):
+        assert not d.job(name).board and not d.job(name).chronicle, name
+
+
+def test_no_retired_job_name_is_used():
+    d = jobs.parse(via_csv(ROWS))
+    for name in logic.RETIRED_JOBS:
+        assert d.job(name) is None, name
+    import bot_sources
+    for name in logic.RETIRED_JOBS:
+        assert not bot_sources.mentions(name), name
+
+
+def test_groups():
+    d = jobs.parse(via_csv(ROWS))
+    grouped = [j for js in logic.JOB_GROUPS.values() for j in js]
+    assert len(grouped) == 21 and set(grouped) == set(d.names())
+    assert all(len(js) == 3 for js in logic.JOB_GROUPS.values())
+    assert logic.job_group("builder") == "Stage"
+    assert logic.job_group("Fixer") == "Shadows"
+    assert logic.job_group("Plumber") == ""
 
 
 def test_a_missing_tells_block_is_not_fatal():
@@ -145,9 +222,10 @@ def test_a_missing_tells_block_is_not_fatal():
     rows = [r for r in rows if not (len(r) > 1 and r[1] in
                                     ("T1", "T2", "T3", "T4", "I1", "I2", "I3", "I4",
                                      "S1", "S2", "S3", "S4", "F1", "F2", "F3", "F4"))]
+    rows = [r[:4] for r in rows]           # and the Job tells beside them
     d = jobs.parse(via_csv(rows))
     assert d.tells == []
-    assert len(d.jobs) == 20
+    assert len(d.jobs) == 21
     assert d.shrine_tells("Thunder") == []
 
 
@@ -213,10 +291,10 @@ def test_every_where_renders():
 def test_chronicle_kinds():
     d = jobs.parse(via_csv(ROWS))
     kinds = d.chronicle_kinds()
-    assert len(kinds) == 15, kinds
-    assert "Press - Editor" in kinds
+    assert len(kinds) == 13, kinds
+    assert "Writer - Biographer" in kinds
     assert "Innkeeper - Host" in kinds
-    assert "Safety Officer - Chief Inspector" in kinds
+    assert "Gravekeeper - Keeper" in kinds
     for name in NOT_IN_CHRONICLE:
         assert not any(k.startswith(name + " -") for k in kinds), name
     # every kind is "Job - Master title", matching the sheet
@@ -228,11 +306,11 @@ def test_renaming_a_master_title_follows():
     """The whole point of reading the list: rename a Master title and the Chronicle follows."""
     rows = [list(r) for r in ROWS]
     for r in rows:
-        if r and r[0] == "Press":
-            r[4] = "Editor-in-Chief"
+        if r and r[0] == "Writer":
+            r[4] = "Biographer-in-Chief"
     kinds = jobs.parse(via_csv(rows)).chronicle_kinds()
-    assert "Press - Editor-in-Chief" in kinds
-    assert "Press - Editor" not in kinds
+    assert "Writer - Biographer-in-Chief" in kinds
+    assert "Writer - Biographer" not in kinds
 
 
 def test_flag_beats_the_effect_text():
@@ -242,30 +320,30 @@ def test_flag_beats_the_effect_text():
         if r and r[0] == "Rancher":
             r[5] = "you record it in the Chronicle"   # text says yes
             r[7] = "No"                               # the column says no
-        if r and r[0] == "Press":
+        if r and r[0] == "Writer":
             r[5] = "Post it to the Board; it does not go in the Chronicle."
             r[7] = "Yes"
     kinds = jobs.parse(via_csv(rows)).chronicle_kinds()
     assert not any(k.startswith("Rancher") for k in kinds)
-    assert "Press - Editor" in kinds
+    assert "Writer - Biographer" in kinds
 
 
 def test_blank_flag_falls_back_to_the_text():
     """A Job added without filling the column in still behaves sensibly."""
     rows = [list(r) for r in ROWS]
     for r in rows:
-        if r and r[0] == "Press":
+        if r and r[0] == "Writer":
             r[5], r[7] = "you publish an edition to the Chronicle", ""
-        if r and r[0] == "Stagehand":
+        if r and r[0] == "Costumer":
             r[5], r[7] = "Post it to the Board; it does not go in the Chronicle.", ""
-        if r and r[0] == "Chef":
+        if r and r[0] == "Caller":
             r[5], r[7] = "Nothing is written to the Chronicle.", ""
         if r and r[0] == "Mystic":
             r[5], r[7] = "you name the tune of the Season", ""   # no mention at all
     kinds = jobs.parse(via_csv(rows)).chronicle_kinds()
-    assert "Press - Editor" in kinds
-    assert not any(k.startswith("Stagehand") for k in kinds)
-    assert not any(k.startswith("Chef") for k in kinds)
+    assert "Writer - Biographer" in kinds
+    assert not any(k.startswith("Costumer") for k in kinds)
+    assert not any(k.startswith("Caller") for k in kinds)
     assert not any(k.startswith("Mystic") for k in kinds)
 
 
@@ -275,6 +353,32 @@ def test_writes_to_chronicle_helper():
     assert jobs.writes_to_chronicle("Nothing is written to the Chronicle.") is False
     assert jobs.writes_to_chronicle("you name the tune of the Season") is False
     assert jobs.writes_to_chronicle("") is False
+
+
+def test_homegrown_thresholds_and_regions():
+    assert logic.job_rank(6, (6, 24)) == 2 and logic.job_rank(5, (6, 24)) == 1
+    assert logic.job_next(6, (6, 24)) == (18, 3)
+    assert logic.settled_in("Homegrown", "3", "Greenland")
+    assert not logic.settled_in("Homegrown", "2", "Greenland")
+    assert not logic.settled_in("Tutor", "5", "Greenland")
+    assert not logic.settled_in("Homegrown", "4", "")
+    # a Job done anywhere is done in the home region too
+    assert logic.job_in_region("Urban", "Anywhere")
+    # rooted Jobs count only where they are rooted
+    assert logic.job_in_region("Coastland", "Beach, Glacier, Tropics, Marsh")
+    assert not logic.job_in_region("Hardland", "Beach, Glacier, Tropics, Marsh")
+    assert logic.job_in_region("Greenland", "Anywhere but City")
+    assert not logic.job_in_region("Urban", "Anywhere but City")
+    # the Innkeeper by its chosen biome, the Warden by the shrine it tends
+    assert logic.job_in_region("Greenland", "One biome of your choice", biome="Marsh")
+    assert not logic.job_in_region("Greenland", "One biome of your choice")
+    assert logic.job_in_region("Hardland", "Hill, Beach", shrine="Fire")
+    assert not logic.job_in_region("Hardland", "Hill, Beach", shrine="Thunder")
+    assert logic.job_in_region("Coastland", "x", shrine="Sea")       # Beach basin
+    assert logic.job_in_region("Hardland", "x", shrine="Sea")        # Desert basin
+    # the regions cover the ten biomes exactly once
+    allb = [b for bs in logic.REGIONS.values() for b in bs]
+    assert sorted(allb) == sorted(logic.BIOMES)
 
 
 def test_rank_thresholds():
@@ -297,75 +401,127 @@ def fresh_store():
     return Store(path)
 
 
-def test_partner_week_cap():
+def test_one_scene_a_week_for_the_character():
     s = fresh_store()
     CRAIG, NELL, FINN = 1, 2, 3
     w1, w2 = "2026-W48", "2026-W49"
-    # first scene with Nell counts
-    assert s.add_job_scene(CRAIG, "Press", NELL, w1, 100) is True
-    # a second scene with Nell the same week does not, even in a different thread
-    assert s.add_job_scene(CRAIG, "Press", NELL, w1, 101) is False
-    # a different partner the same week does
-    assert s.add_job_scene(CRAIG, "Press", FINN, w1, 101) is True
-    # Nell again next week does
-    assert s.add_job_scene(CRAIG, "Press", NELL, w2, 102) is True
+    assert s.add_job_scene(CRAIG, "Writer", NELL, w1, 100) is True
+    # a second scene the same week does not count, whoever the partner and whatever the Job
+    assert s.add_job_scene(CRAIG, "Writer", NELL, w1, 101) is False
+    assert s.add_job_scene(CRAIG, "Writer", FINN, w1, 101) is False
+    assert s.add_job_scene(CRAIG, "Nurse", FINN, w1, 102) is False
+    # the week after does
+    assert s.add_job_scene(CRAIG, "Writer", NELL, w2, 102) is True
+    # and another character's week is their own
+    assert s.add_job_scene(NELL, "Writer", CRAIG, w1, 100) is True
+    assert s.week_used(CRAIG, w1)["thread_id"] == 100
+    assert s.week_used(CRAIG, "2026-W50") is None
 
 
-def test_counting_modes():
+def test_one_thread_is_one_scene():
     s = fresh_store()
-    CRAIG, NELL, FINN = 1, 2, 3
-    # one scene, two witnesses
-    s.add_job_scene(CRAIG, "Press", NELL, "2026-W48", 100)
-    s.add_job_scene(CRAIG, "Press", FINN, "2026-W48", 100)
-    assert s.job_scene_count(CRAIG, "Press", per_scene=True) == 1
-    assert s.job_scene_count(CRAIG, "Press", per_scene=False) == 2
+    s.add_job_scene(1, "Writer", 2, "2026-W48", 100)
+    assert s.thread_counted(1, 100) and not s.thread_counted(1, 101)
+    assert s.job_scene_count(1, "Writer") == 1
+
+
+V5_SCHEMA = """
+CREATE TABLE job_scenes(
+  user_id INTEGER, job TEXT, partner_id INTEGER, week TEXT, thread_id INTEGER, at TEXT,
+  shrine TEXT, PRIMARY KEY(user_id, job, partner_id, week));
+CREATE TABLE job_tells(
+  user_id INTEGER, shrine TEXT, tell_id TEXT, rank INTEGER, at TEXT,
+  PRIMARY KEY(user_id, shrine, tell_id));
+"""
+
+
+def test_a_v5_database_upgrades_without_losing_rows():
+    import sqlite3
+    path = os.path.join(tempfile.mkdtemp(), "v5.db")
+    db = sqlite3.connect(path)
+    db.executescript(V5_SCHEMA)
+    rows = [  # Craig had two partners in week 48 under the old per-partner cap
+        (1, "Press", 2, "2026-W48", 100, "2026-11-23T10:00:00", ""),
+        (1, "Press", 3, "2026-W48", 101, "2026-11-24T10:00:00", ""),
+        (1, "Shrinewarden", 2, "2026-W49", 102, "2026-12-01T10:00:00", "Sea"),
+        (2, "Nurse", 1, "2026-W48", 103, "2026-11-25T10:00:00", ""),
+    ]
+    db.executemany("INSERT INTO job_scenes VALUES(?,?,?,?,?,?,?)", rows)
+    db.execute("INSERT INTO job_tells VALUES(1,'Sea','S2',2,'x')")
+    db.commit(); db.close()
+
+    s = Store(path)
+    assert s.db.execute("SELECT COUNT(*) FROM job_scenes").fetchone()[0] == 4
+    # progress already earned stands
+    assert s.job_scene_count(1, "Press") == 2
+    assert s.job_scene_count(1, "Shrinewarden", shrine="Sea") == 1
+    # the earlier scene of the doubled week holds the week; the other is kept as legacy
+    assert s.week_used(1, "2026-W48")["thread_id"] == 100
+    # and from now on, that week is full
+    assert s.add_job_scene(1, "Press", 4, "2026-W48", 104) is False
+    assert s.add_job_scene(1, "Press", 4, "2026-W50", 104) is True
+    # tells survived, with the new job column
+    assert s.tells(1, "Sea")[0]["tell_id"] == "S2"
+    # opening it again is a no-op
+    s2 = Store(path)
+    assert s2.db.execute("SELECT COUNT(*) FROM job_scenes").fetchone()[0] == 5
+
+
+def test_job_tells_are_kept_by_job():
+    s = fresh_store()
+    assert s.add_tell(1, "", "WRI2", 2, job="Writer") is True
+    assert s.add_tell(1, "", "WRI2", 2, job="Writer") is False
+    assert s.add_tell(1, "Sea", "S1", 2) is True
+    assert [t["tell_id"] for t in s.tells(1, job="Writer")] == ["WRI2"]
+    assert [t["tell_id"] for t in s.tells(1, "Sea")] == ["S1"]
+    assert len(s.tells(1)) == 2
 
 
 def test_progress_is_kept_per_job():
     s = fresh_store()
     CRAIG = 1
-    s.add_job_scene(CRAIG, "Press", 2, "2026-W48", 100)
-    s.add_job_scene(CRAIG, "Press", 3, "2026-W49", 101)
-    s.add_job_scene(CRAIG, "Chef", 2, "2026-W50", 102)
-    s.set_job(CRAIG, "Chef", "")
-    assert s.job_choice(CRAIG)["job"] == "Chef"
-    assert s.job_scene_count(CRAIG, "Press") == 2    # kept after leaving Press
-    assert s.job_scene_count(CRAIG, "Chef") == 1
-    assert {r["job"]: r["scenes"] for r in s.job_history(CRAIG)} == {"Press": 2, "Chef": 1}
+    s.add_job_scene(CRAIG, "Writer", 2, "2026-W48", 100)
+    s.add_job_scene(CRAIG, "Writer", 3, "2026-W49", 101)
+    s.add_job_scene(CRAIG, "Builder", 2, "2026-W50", 102)
+    s.set_job(CRAIG, "Builder", "")
+    assert s.job_choice(CRAIG)["job"] == "Builder"
+    assert s.job_scene_count(CRAIG, "Writer") == 2    # kept after leaving Press
+    assert s.job_scene_count(CRAIG, "Builder") == 1
+    assert {r["job"]: r["scenes"] for r in s.job_history(CRAIG)} == {"Writer": 2, "Builder": 1}
 
 
 def test_innkeeper_biome_is_stored():
     s = fresh_store()
     s.set_job(7, "Innkeeper", "Marsh")
     assert s.job_choice(7)["biome"] == "Marsh"
-    s.set_job(7, "Press", "")
+    s.set_job(7, "Writer", "")
     assert s.job_choice(7)["biome"] == ""
 
 
 def test_job_claim_flow():
     s = fresh_store()
-    cid = s.new_job_claim(500, 1, "Press")
+    cid = s.new_job_claim(500, 1, "Writer")
     assert s.job_claim(cid)["passed"] == 0
-    assert s.open_job_claim(500, 1, "Press", 7) is not None
-    assert s.open_job_claim(500, 1, "Chef", 7) is None
+    assert s.open_job_claim(500, 1, "Writer", 7) is not None
+    assert s.open_job_claim(500, 1, "Builder", 7) is None
     s.add_job_press(cid, 1, True)
     assert s.add_job_press(cid, 1, True) is False      # no double press
     s.add_job_press(cid, 2, True)
     assert sorted(u for u, _ in s.job_presses(cid)) == [1, 2]
     s.mark_job_passed(cid)
     assert s.job_claim(cid)["passed"] == 1
-    assert s.open_job_claim(500, 1, "Press", 7) is None
+    assert s.open_job_claim(500, 1, "Writer", 7) is None
 
 
 def test_reset_clears_jobs():
     s = fresh_store()
-    s.set_job(1, "Press", "")
-    s.add_job_scene(1, "Press", 2, "2026-W48", 100)
-    s.put("jobrank:1:Press", "2")
+    s.set_job(1, "Writer", "")
+    s.add_job_scene(1, "Writer", 2, "2026-W48", 100)
+    s.put("jobrank:1:Writer", "2")
     s.reset_user(1, 99)
     assert s.job_choice(1) is None
-    assert s.job_scene_count(1, "Press") == 0
-    assert s.get("jobrank:1:Press") is None
+    assert s.job_scene_count(1, "Writer") == 0
+    assert s.get("jobrank:1:Writer") is None
 
 
 def test_stamps_still_work():
