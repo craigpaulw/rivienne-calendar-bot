@@ -11,6 +11,7 @@ os.environ.setdefault("DB_PATH", os.path.join(tempfile.mkdtemp(), "p.db"))
 import bot
 import jobs
 import logic
+import roster
 from store import Store
 from test_jobs import ROWS, via_csv
 
@@ -57,6 +58,9 @@ class Resp:
         self.view = view
         self.embed = embed
 
+    async def edit_message(self, content=None, embed=None, view=None, **kw):
+        self.edited = {"content": content, "embed": embed, "view": view}
+
 
 class Followup:
     def __init__(self):
@@ -87,9 +91,14 @@ class Interaction:
         return self.response.sent[-1] if self.response.sent else ""
 
 
+LADDER = [(6, "Familiar Face"), (12, "Islander"), (24, "Household Name"),
+          (48, "Pride of the Island"), (96, "Rivienne's Own")]
+
+
 class FakeSheet:
     def __init__(self, settings):
-        self._c = type("C", (), {"settings": settings})()
+        self._c = type("C", (), {"settings": settings, "ladder": LADDER, "rules": [],
+                                 "colours": {}})()
 
     def get(self):
         return self._c
@@ -111,9 +120,21 @@ async def fake_say(channel_id, **kw):
     return Msg()
 
 
-def setup(settings=None):
+class FakeRoster:
+    def __init__(self, trainers=()):
+        self._t = list(trainers)
+
+    def get(self):
+        return self._t
+
+    def by_discord(self, uid):
+        return next((t for t in self._t if t.discord_id == uid), None)
+
+
+def setup(settings=None, trainers=()):
     """Fresh store and stubs for each test."""
     said.clear()
+    bot.rostersheet = FakeRoster(trainers)
     path = os.path.join(tempfile.mkdtemp(), "p.db")
     bot.store = Store(path)
     bot.sheet = FakeSheet(settings or {"time zone": "Europe/London",
@@ -126,8 +147,8 @@ def setup(settings=None):
     return bot.store
 
 
-def claim(s, thread=500, job="Press", claimant=CRAIG, age_days=0):
-    cid = s.new_job_claim(thread, claimant, job)
+def claim(s, thread=500, job="Press", claimant=CRAIG, age_days=0, shrine=""):
+    cid = s.new_job_claim(thread, claimant, job, shrine)
     s.add_job_press(cid, claimant, True)
     if age_days:
         when = (datetime.now(timezone.utc) - timedelta(days=age_days)).isoformat()
@@ -298,19 +319,20 @@ def test_jobscene_unknown_job():
     assert s.job_choice(CRAIG) is None
 
 
-def test_jobscene_innkeeper_mentions_the_biome():
+def test_jobscene_innkeeper_points_at_job():
+    """The /jobscene reply is public, so it points at /job rather than carrying a menu."""
     s = setup()
     s.clear_job(CRAIG)
     i = run_jobscene(User(CRAIG), job="Innkeeper")
-    assert "one biome of your choice" in i.said(), i.said()
+    assert "run `/job`" in i.said(), i.said()
     assert s.job_choice(CRAIG)["job"] == "Innkeeper"
 
 
 # ---------- /job picking a Job ----------
 
-def run_job(user, job=None, biome=None):
+def run_job(user, job=None, biome=None, shrine=None):
     i = Interaction(user)
-    asyncio.run(bot.job_cmd.callback(i, job=job, biome=biome))
+    asyncio.run(bot.job_cmd.callback(i, job=job, biome=biome, shrine=shrine))
     return i
 
 
@@ -320,7 +342,7 @@ def test_job_innkeeper_is_not_blocked_on_the_biome():
     s.clear_job(CRAIG)
     i = run_job(User(CRAIG), job="Innkeeper")
     assert s.job_choice(CRAIG)["job"] == "Innkeeper"
-    assert "one biome of your choice" in i.said()
+    assert "Pick where your house stands below" in i.said(), i.said()
     assert "Your Job is **Innkeeper**" in i.said()
 
 
@@ -341,6 +363,92 @@ def test_job_changing_job_clears_a_stale_biome():
     assert s.job_choice(CRAIG)["biome"] == ""
 
 
+def test_innkeeper_gets_a_biome_menu():
+    s = setup()
+    s.clear_job(CRAIG)
+    i = run_job(User(CRAIG), job="Innkeeper")
+    v = i.response.view
+    assert v is not None, "no menu was offered"
+    sel = v.children[0]
+    labels = [o.label for o in sel.options]
+    values = [o.value for o in sel.options]
+    assert len(labels) == 10
+    assert "Sinkfield (Marsh)" in labels and "Aurelle (City)" in labels
+    assert values == logic.BIOMES          # the biome is what gets stored, not the place name
+
+
+def test_the_card_says_the_biome_is_missing():
+    f = {x.name: x.value for x in card("Innkeeper").fields}
+    where = next(v for k, v in f.items() if "Where" in k)
+    assert "Not set yet" in where, where
+
+
+def test_viewing_an_unset_innkeeper_offers_the_menu_again():
+    """Dismissing the first message must not leave a player stuck."""
+    s = setup()
+    s.clear_job(CRAIG)
+    run_job(User(CRAIG), job="Innkeeper")
+    i = run_job(User(CRAIG))                     # plain /job, viewing
+    assert i.response.view is not None, "the menu did not come back"
+
+
+def test_picking_from_the_menu_sets_the_biome():
+    s = setup()
+    s.clear_job(CRAIG)
+    i = run_job(User(CRAIG), job="Innkeeper")
+    sel = i.response.view.children[0]
+    sel._values = ["Marsh"]                      # the player clicks Sinkfield (Marsh)
+    pick = Interaction(User(CRAIG))
+    asyncio.run(sel.callback(pick))
+    assert s.job_choice(CRAIG)["biome"] == "Marsh"
+    assert "Sinkfield (Marsh)" in pick.response.edited.get("content", "")
+    f = {x.name: x.value for x in pick.response.edited["embed"].fields}
+    assert next(v for k, v in f.items() if "Where" in k) == "Sinkfield (Marsh), the biome you chose"
+
+
+def test_a_set_innkeeper_gets_no_menu():
+    s = setup()
+    s.clear_job(CRAIG)
+    run_job(User(CRAIG), job="Innkeeper", biome="Marsh")
+    i = run_job(User(CRAIG))
+    assert i.response.view is None
+
+
+def test_other_jobs_never_get_a_menu():
+    s = setup()
+    for name in ("Press", "Ranger", "Coastguard", "Chef"):
+        s.clear_job(CRAIG)
+        i = run_job(User(CRAIG), job=name)
+        assert i.response.view is None, name
+
+
+def test_menu_refuses_someone_elses_card():
+    s = setup()
+    s.clear_job(CRAIG)
+    i = run_job(User(CRAIG), job="Innkeeper")
+    sel = i.response.view.children[0]
+    sel._values = ["Marsh"]
+    other = Interaction(User(NELL))
+    asyncio.run(sel.callback(other))
+    assert "Not yours" in other.said()
+    assert s.job_choice(CRAIG)["biome"] == ""
+
+
+def test_menu_after_changing_job_does_nothing():
+    """A stale menu from an old card must not write a biome onto the new Job."""
+    s = setup()
+    s.clear_job(CRAIG)
+    i = run_job(User(CRAIG), job="Innkeeper")
+    sel = i.response.view.children[0]
+    run_job(User(CRAIG), job="Press")            # changed Job before clicking
+    sel._values = ["Marsh"]
+    late = Interaction(User(CRAIG))
+    asyncio.run(sel.callback(late))
+    assert "no longer **Innkeeper**" in late.said()
+    assert s.job_choice(CRAIG)["job"] == "Press"
+    assert s.job_choice(CRAIG)["biome"] == ""
+
+
 def test_job_rejects_a_biome_that_is_not_one():
     s = setup()
     s.clear_job(CRAIG)
@@ -351,10 +459,12 @@ def test_job_rejects_a_biome_that_is_not_one():
 
 # ---------- the /job card ----------
 
-def card(job_name, biome=""):
+def card(job_name, biome="", shrine=""):
     setup()
-    j = bot.jobsheet.get().job(job_name)
-    return bot.job_embed(User(CRAIG), j, biome, 0, bot.sheet.get())
+    bot.store.set_job(CRAIG, job_name, biome, shrine)
+    data = bot.jobsheet.get()
+    return bot.job_embed(User(CRAIG), data.job(job_name),
+                         bot.store.job_choice(CRAIG), bot.sheet.get(), data)
 
 
 def fields(emb):
@@ -368,9 +478,9 @@ def test_anywhere_jobs_show_no_where_line():
 
 
 def test_rooted_jobs_show_named_places():
-    f = fields(card("Shrinewarden"))
+    f = fields(card("Coastguard"))
     where = next(v for k, v in f.items() if "Where" in k)
-    assert "Stormbrow (Hill)" in where and "Cindermere (Volcano)" in where, where
+    assert "Saltreach (Beach)" in where and "Pualani (Tropics)" in where, where
 
 
 def test_anywhere_but_city_is_printed_as_the_handbook_does():
@@ -383,14 +493,241 @@ def test_innkeeper_card_reads_cleanly():
     f = fields(card("Innkeeper", biome="Marsh"))
     where = next(v for k, v in f.items() if "Where" in k)
     assert where == "Sinkfield (Marsh), the biome you chose", where
-    # and with no biome set it falls back to what the sheet says
+    # and with no biome set the card says so, rather than restating the Job's own wording
     f2 = fields(card("Innkeeper"))
-    assert next(v for k, v in f2.items() if "Where" in k) == "One biome of your choice"
+    assert next(v for k, v in f2.items() if "Where" in k) == "**Not set yet.** Pick it from the menu."
 
 
 def test_master_effect_is_marked_locked_at_rank_one():
     emb = card("Press")
     assert any("locked until rank 3" in f.name for f in emb.fields), fields(emb)
+
+
+# ---------- the Shrinewarden's four tracks ----------
+
+def become_warden(s, shrine=None, user=CRAIG):
+    s.clear_job(user)
+    i = run_job(User(user), job="Shrinewarden")
+    if shrine:
+        s.set_shrine(user, shrine)
+    return i
+
+
+def test_warden_is_asked_for_a_shrine():
+    s = setup()
+    i = become_warden(s)
+    v = i.response.view
+    assert v is not None, "no shrine menu"
+    opts = v.children[0].options
+    assert [o.value for o in opts] == ["Thunder", "Ice", "Sea", "Fire"]
+    assert "Sea Shrine (Saltreach, Chichenote)" in [o.label for o in opts]
+    assert "tends one shrine at a time" in i.said()
+    f = {x.name: x.value for x in i.response.embed.fields}
+    assert "No shrine yet" in next(v for k, v in f.items() if "Where" in k)
+
+
+def test_picking_a_shrine_sets_the_track_and_the_where():
+    s = setup()
+    i = become_warden(s)
+    sel = i.response.view.children[0]
+    sel._values = ["Sea"]
+    p = Interaction(User(CRAIG))
+    asyncio.run(sel.callback(p))
+    assert s.job_choice(CRAIG)["shrine"] == "Sea"
+    f = {x.name: x.value for x in p.response.edited["embed"].fields}
+    where = next(v for k, v in f.items() if "Where" in k)
+    assert "Saltreach (Beach)" in where and "Chichenote (Desert)" in where, where
+    assert "Shrine you tend" in f
+
+
+def test_jobscene_needs_a_shrine_first():
+    s = setup()
+    become_warden(s)
+    i = run_jobscene(User(CRAIG))
+    assert "pick one first" in i.said(), i.said()
+
+
+def test_scenes_credit_the_tended_shrine_only():
+    s = setup()
+    become_warden(s, "Thunder")
+    for n in range(3):
+        press(claim(s, thread=900 + n, job="Shrinewarden", shrine="Thunder"), User(400 + n))
+    assert s.job_scene_count(CRAIG, "Shrinewarden", shrine="Thunder") == 3
+    assert s.job_scene_count(CRAIG, "Shrinewarden", shrine="Ice") == 0
+
+
+def test_switching_shrine_keeps_the_old_rank():
+    s = setup()
+    become_warden(s, "Thunder")
+    for n in range(8):
+        press(claim(s, thread=910 + n, job="Shrinewarden", shrine="Thunder"), User(410 + n))
+    assert logic.job_rank(s.job_scene_count(CRAIG, "Shrinewarden", shrine="Thunder")) == 2
+    # move to the Ice Shrine: a fresh track, starting at Novice
+    i = run_job(User(CRAIG), shrine="Ice")
+    assert s.job_choice(CRAIG)["shrine"] == "Ice"
+    assert s.job_scene_count(CRAIG, "Shrinewarden", shrine="Ice") == 0
+    f = {x.name: x.value for x in i.response.embed.fields}
+    assert f["Rank"] == "1 of 3"
+    assert "Thunder Shrine: Tender" in f.get("Your other shrines", ""), f
+    # and going back resumes
+    j = run_job(User(CRAIG), shrine="Thunder")
+    assert "pick up where you left off, at 8 scenes" in j.said(), j.said()
+
+
+def test_switching_shrine_midweek_cannot_double_count_a_partner():
+    """The weekly cap is per partner per week, so the shrine is not part of the key."""
+    s = setup()
+    become_warden(s, "Thunder")
+    i = press(claim(s, thread=920, job="Shrinewarden", shrine="Thunder"), User(NELL))
+    assert "1 witnessed" in i.last(), i.last()
+    s.set_shrine(CRAIG, "Ice")
+    j = press(claim(s, thread=921, job="Shrinewarden", shrine="Ice"), User(NELL))
+    assert "already counted" in j.last(), j.last()
+    assert s.job_scene_count(CRAIG, "Shrinewarden", shrine="Ice") == 0
+
+
+def test_rank_announcement_names_the_shrine_and_repeats_per_shrine():
+    s = setup()
+    become_warden(s, "Thunder")
+    for n in range(8):
+        press(claim(s, thread=930 + n, job="Shrinewarden", shrine="Thunder"), User(430 + n))
+    assert any("Tender of the Thunder Shrine" in m for m in said), said
+    said.clear()
+    s.set_shrine(CRAIG, "Ice")
+    for n in range(8):
+        press(claim(s, thread=940 + n, job="Shrinewarden", shrine="Ice"), User(440 + n))
+    assert any("Tender of the Ice Shrine" in m for m in said), said
+
+
+def test_the_named_day_is_once_ever_not_once_per_shrine():
+    s = setup()
+    become_warden(s, "Thunder")
+    for n in range(32):
+        press(claim(s, thread=1000 + n, job="Shrinewarden", shrine="Thunder"), User(500 + n))
+    assert any("name a day that the island keeps" in m for m in said), said
+    assert s.get("namedday:1") == "Thunder"
+    said.clear()
+    s.set_shrine(CRAIG, "Fire")
+    for n in range(32):
+        press(claim(s, thread=1100 + n, job="Shrinewarden", shrine="Fire"), User(600 + n))
+    assert any("Elder of the Fire Shrine" in m for m in said), said
+    assert any("already theirs, from an earlier shrine" in m for m in said), said
+    assert s.get("namedday:1") == "Thunder"       # unchanged
+
+
+def test_a_claim_keeps_its_shrine_when_the_warden_switches():
+    """A scene claimed at one shrine must not credit another if the Warden moves meanwhile."""
+    s = setup()
+    become_warden(s, "Thunder")
+    cid = claim(s, thread=1200, job="Shrinewarden", shrine="Thunder")
+    s.set_shrine(CRAIG, "Ice")
+    press(cid, User(NELL))
+    assert s.job_scene_count(CRAIG, "Shrinewarden", shrine="Thunder") == 1
+    assert s.job_scene_count(CRAIG, "Shrinewarden", shrine="Ice") == 0
+
+
+# ---------- tells ----------
+
+def warden_at_rank(s, shrine, scenes, base=2000):
+    become_warden(s, shrine)
+    for n in range(scenes):
+        press(claim(s, thread=base + n, job="Shrinewarden", shrine=shrine), User(base + n))
+
+
+def test_no_tell_at_novice():
+    s = setup()
+    warden_at_rank(s, "Thunder", 3)
+    i = run_job(User(CRAIG))
+    assert i.response.view is None, "a tell was offered at Novice"
+    f = {x.name: x.value for x in i.response.embed.fields}
+    assert "None yet" in f["Your tells at the Thunder Shrine"]
+
+
+def test_one_tell_at_tender_and_a_second_at_elder():
+    s = setup()
+    warden_at_rank(s, "Thunder", 8)
+    i = run_job(User(CRAIG))
+    sel = i.response.view.children[0]
+    assert len(sel.options) == 4
+    sel._values = ["T2"]
+    p = Interaction(User(CRAIG)); asyncio.run(sel.callback(p))
+    assert [t["tell_id"] for t in s.tells(CRAIG, "Thunder")] == ["T2"]
+    # at Tender the pick is done, so no further menu
+    assert p.response.edited["view"] is None
+    # on to Elder
+    warden_at_rank(s, "Thunder", 0)
+    for n in range(24):
+        press(claim(s, thread=3000 + n, job="Shrinewarden", shrine="Thunder"), User(3000 + n))
+    i2 = run_job(User(CRAIG))
+    sel2 = i2.response.view.children[0]
+    assert len(sel2.options) == 3, "the tell already taken was offered again"
+    assert "T2" not in [o.value for o in sel2.options]
+
+
+def test_a_pending_tell_waits_rather_than_being_lost():
+    s = setup()
+    warden_at_rank(s, "Ice", 8)
+    run_job(User(CRAIG))                    # offered, not taken
+    assert s.tells(CRAIG, "Ice") == []
+    i = run_job(User(CRAIG))                # comes back later
+    assert i.response.view is not None
+    f = {x.name: x.value for x in i.response.embed.fields}
+    assert "1 to pick" in f["Your tells at the Ice Shrine"]
+
+
+def test_tells_are_per_shrine():
+    s = setup()
+    warden_at_rank(s, "Thunder", 8)
+    i = run_job(User(CRAIG))
+    sel = i.response.view.children[0]
+    sel._values = ["T1"]
+    asyncio.run(sel.callback(Interaction(User(CRAIG))))
+    s.set_shrine(CRAIG, "Sea")
+    for n in range(8):
+        press(claim(s, thread=4000 + n, job="Shrinewarden", shrine="Sea"), User(4000 + n))
+    i2 = run_job(User(CRAIG))
+    sel2 = i2.response.view.children[0]
+    assert {o.value for o in sel2.options} == {"S1", "S2", "S3", "S4"}
+
+
+def test_a_stale_tell_menu_cannot_be_used_after_switching():
+    s = setup()
+    warden_at_rank(s, "Thunder", 8)
+    i = run_job(User(CRAIG))
+    sel = i.response.view.children[0]
+    s.set_shrine(CRAIG, "Ice")
+    sel._values = ["T1"]
+    late = Interaction(User(CRAIG))
+    asyncio.run(sel.callback(late))
+    assert "no longer tending the Thunder Shrine" in late.said(), late.said()
+    assert s.tells(CRAIG, "Thunder") == []
+
+
+def test_tells_show_on_the_card_and_survive_a_switch():
+    s = setup()
+    warden_at_rank(s, "Fire", 8)
+    i = run_job(User(CRAIG))
+    sel = i.response.view.children[0]
+    sel._values = ["F3"]
+    asyncio.run(sel.callback(Interaction(User(CRAIG))))
+    s.set_shrine(CRAIG, "Thunder")
+    s.set_shrine(CRAIG, "Fire")
+    f = {x.name: x.value for x in run_job(User(CRAIG)).response.embed.fields}
+    assert "warm to the touch" in f["Your tells at the Fire Shrine"]
+
+
+def test_reset_clears_shrine_progress_and_tells():
+    s = setup()
+    warden_at_rank(s, "Thunder", 8)
+    i = run_job(User(CRAIG))
+    sel = i.response.view.children[0]
+    sel._values = ["T1"]
+    asyncio.run(sel.callback(Interaction(User(CRAIG))))
+    s.reset_user(CRAIG, 99)
+    assert s.job_choice(CRAIG) is None
+    assert s.tells(CRAIG) == []
+    assert s.job_scene_count(CRAIG, "Shrinewarden", shrine="Thunder") == 0
+    assert s.get("namedday:1") is None
 
 
 # ---------- the Chronicle's list now comes off the sheet ----------
@@ -441,6 +778,82 @@ def test_chronicle_rejects_a_board_only_job():
     setup()
     i = run_chronicle(User(CRAIG), "Rancher - Master of the Yard")
     assert "not one of the Chronicle's entry kinds" in i.said(), i.said()
+
+
+# ---------- /profile ----------
+
+def run_profile(user, target=None):
+    i = Interaction(user)
+    asyncio.run(bot.profile_cmd.callback(i, player=target))
+    return i
+
+
+NELL_T = roster.Trainer(sheet_id="abc", name="Nell Sedgley", cls="Student",
+                        archetype="Technician", level="1", discord_id=CRAIG)
+
+
+def test_profile_uses_the_roster_name_and_class():
+    s = setup(trainers=[NELL_T])
+    s.clear_job(CRAIG)
+    run_job(User(CRAIG), job="Press")
+    e = run_profile(User(CRAIG)).response.embed
+    f = {x.name: x.value for x in e.fields}
+    assert e.title == "Nell Sedgley"
+    assert f["Class"] == "Student - Technician"
+    assert f["Class level"] == "1"
+    assert f["Job"] == "Press - Stringer"
+
+
+def test_profile_without_a_roster_entry_still_works():
+    s = setup()                       # nobody in the roster
+    s.clear_job(CRAIG)
+    run_job(User(CRAIG), job="Chef")
+    e = run_profile(User(CRAIG)).response.embed
+    assert e.title == "user1"         # falls back to the Discord name
+    assert e.footer.text and "Discord ID" in e.footer.text
+    f = {x.name: x.value for x in e.fields}
+    assert f["Job"] == "Chef - Pot-washer"
+
+
+def test_profile_shows_a_wardens_shrine_and_tells():
+    s = setup(trainers=[NELL_T])
+    warden_at_rank(s, "Sea", 8)
+    i = run_job(User(CRAIG))
+    sel = i.response.view.children[0]
+    sel._values = ["S2"]
+    asyncio.run(sel.callback(Interaction(User(CRAIG))))
+    f = {x.name: x.value for x in run_profile(User(CRAIG)).response.embed.fields}
+    assert f["Job"] == "Shrinewarden - Tender of the Sea Shrine"
+    assert "tide is turning" in f["Tells"]
+
+
+def test_profile_never_shows_anything_competitive():
+    """Only what a rival could learn by watching. No builds, no scores, no Moves."""
+    s = setup(trainers=[NELL_T])
+    s.clear_job(CRAIG)
+    run_job(User(CRAIG), job="Press")
+    e = run_profile(User(CRAIG)).response.embed
+    blob = " ".join([e.title or ""] + [f"{x.name} {x.value}" for x in e.fields]).lower()
+    for banned in ("move", "appeal", "jam", "score", "stat", "commitment",
+                   "path", "specialis", "roster"):
+        assert banned not in blob, banned
+
+
+def test_profile_of_another_player():
+    s = setup(trainers=[NELL_T])
+    s.clear_job(NELL)
+    run_job(User(NELL), job="Nurse")
+    e = run_profile(User(CRAIG), target=User(NELL)).response.embed
+    f = {x.name: x.value for x in e.fields}
+    assert f["Job"] == "Nurse - Aide"
+
+
+def test_profile_is_public():
+    """A profile is meant to be seen, so it is not ephemeral."""
+    import inspect
+    src = inspect.getsource(bot.profile_cmd.callback)
+    last = src[src.rindex("interaction.response.send_message"):]
+    assert "ephemeral" not in last, "the profile should be public"
 
 
 if __name__ == "__main__":

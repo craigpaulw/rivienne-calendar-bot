@@ -154,6 +154,34 @@ def job_next(scenes: int):
     return None
 
 
+# The four shrines and the biomes each stands in. The Sea Shrine is one shrine with two
+# basins, reachable from Saltreach and from Chichenote. Game Data row 230's Where is the union
+# of these, so this mapping lives here rather than on the sheet.
+SHRINES = {
+    "Thunder": ["Hill"],
+    "Ice": ["Glacier"],
+    "Sea": ["Beach", "Desert"],
+    "Fire": ["Volcano"],
+}
+
+SHRINE_JOB = "Shrinewarden"
+
+
+def shrine_biomes(shrine: str):
+    return SHRINES.get(shrine, [])
+
+
+def shrine_label(shrine: str) -> str:
+    """'Sea' -> 'Sea Shrine (Saltreach, Chichenote)'."""
+    places = ", ".join(SUBREGION[b] for b in SHRINES.get(shrine, []) if b in SUBREGION)
+    return f"{shrine} Shrine" + (f" ({places})" if places else "")
+
+
+def tells_due(rank: int) -> int:
+    """Tells a Warden is owed at a shrine: none at Novice, one at Tender, two at Elder."""
+    return max(0, rank - 1)
+
+
 def where_label(where: str) -> str:
     """'Beach, Glacier' -> 'Saltreach (Beach), Cryonne (Glacier)'.
 

@@ -42,7 +42,18 @@ CREATE TABLE IF NOT EXISTS job_claims(
   job TEXT, created_at TEXT, passed INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS job_presses(
   claim_id INTEGER, user_id INTEGER, counts INTEGER, PRIMARY KEY(claim_id, user_id));
+CREATE TABLE IF NOT EXISTS job_tells(
+  user_id INTEGER, shrine TEXT, tell_id TEXT, rank INTEGER, at TEXT,
+  PRIMARY KEY(user_id, shrine, tell_id));
 """
+
+# Columns added after the database was already live. CREATE TABLE IF NOT EXISTS will not add a
+# column to a table that already exists, so these are applied by hand on every start.
+ADDED_COLUMNS = [
+    ("job_choice", "shrine", "TEXT"),
+    ("job_scenes", "shrine", "TEXT"),
+    ("job_claims", "shrine", "TEXT"),
+]
 
 
 def now_iso():
@@ -55,6 +66,14 @@ class Store:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        self.db.commit()
+        self._migrate()
+
+    def _migrate(self):
+        for table, column, decl in ADDED_COLUMNS:
+            cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
+            if column not in cols:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
         self.db.commit()
 
     # meta
@@ -206,9 +225,14 @@ class Store:
 
     # ---------- Jobs ----------
 
-    def set_job(self, user, job, biome=""):
-        self.db.execute("INSERT OR REPLACE INTO job_choice(user_id,job,biome,chosen_at) VALUES(?,?,?,?)",
-                        (user, job, biome or "", now_iso()))
+    def set_job(self, user, job, biome="", shrine=""):
+        self.db.execute(
+            "INSERT OR REPLACE INTO job_choice(user_id,job,biome,shrine,chosen_at) VALUES(?,?,?,?,?)",
+            (user, job, biome or "", shrine or "", now_iso()))
+        self.db.commit()
+
+    def set_shrine(self, user, shrine):
+        self.db.execute("UPDATE job_choice SET shrine=? WHERE user_id=?", (shrine or "", user))
         self.db.commit()
 
     def job_choice(self, user):
@@ -218,24 +242,58 @@ class Store:
         self.db.execute("DELETE FROM job_choice WHERE user_id=?", (user,))
         self.db.commit()
 
-    def job_scene_count(self, user, job, per_scene=True):
+    def job_scene_count(self, user, job, per_scene=True, shrine=None):
         """Witnessed Job scenes in this Job. per_scene counts distinct scenes; otherwise
-        it counts partner-weeks, so one scene with three witnesses counts three."""
-        q = ("SELECT COUNT(DISTINCT thread_id) c FROM job_scenes WHERE user_id=? AND job=?"
-             if per_scene else
-             "SELECT COUNT(*) c FROM job_scenes WHERE user_id=? AND job=?")
-        return self.db.execute(q, (user, job)).fetchone()["c"]
+        it counts partner-weeks, so one scene with three witnesses counts three.
+        Pass shrine to count only the scenes credited to one shrine."""
+        col = "COUNT(DISTINCT thread_id)" if per_scene else "COUNT(*)"
+        q = f"SELECT {col} c FROM job_scenes WHERE user_id=? AND job=?"
+        args = [user, job]
+        if shrine is not None:
+            q += " AND shrine=?"
+            args.append(shrine)
+        return self.db.execute(q, args).fetchone()["c"]
 
-    def add_job_scene(self, user, job, partner, week, thread_id):
-        """True if this partner-week was free, False if the pair already counted that week."""
+    def add_job_scene(self, user, job, partner, week, thread_id, shrine=""):
+        """True if this partner-week was free, False if the pair already counted that week.
+
+        The weekly cap is per partner per week and the shrine is deliberately NOT part of the
+        key: a Warden who switches shrine mid-week must not be able to count the same partner
+        twice. The shrine is recorded so the scene credits the track being tended."""
         try:
             self.db.execute(
-                "INSERT INTO job_scenes(user_id,job,partner_id,week,thread_id,at) VALUES(?,?,?,?,?,?)",
-                (user, job, partner, week, thread_id, now_iso()))
+                "INSERT INTO job_scenes(user_id,job,partner_id,week,thread_id,shrine,at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (user, job, partner, week, thread_id, shrine or "", now_iso()))
             self.db.commit()
             return True
         except sqlite3.IntegrityError:
             return False
+
+    def shrine_history(self, user, job, per_scene=True):
+        """Scenes per shrine, so a Warden's other tracks keep their rank."""
+        col = "COUNT(DISTINCT thread_id)" if per_scene else "COUNT(*)"
+        return {r["shrine"]: r["c"] for r in self.db.execute(
+            f"SELECT shrine, {col} c FROM job_scenes WHERE user_id=? AND job=? "
+            f"AND shrine IS NOT NULL AND shrine != '' GROUP BY shrine", (user, job))}
+
+    # tells
+    def add_tell(self, user, shrine, tell_id, rank):
+        try:
+            self.db.execute("INSERT INTO job_tells(user_id,shrine,tell_id,rank,at) VALUES(?,?,?,?,?)",
+                            (user, shrine, tell_id, rank, now_iso()))
+            self.db.commit()
+            return True
+        except sqlite3.IntegrityError:
+            return False
+
+    def tells(self, user, shrine=None):
+        q = "SELECT * FROM job_tells WHERE user_id=?"
+        args = [user]
+        if shrine is not None:
+            q += " AND shrine=?"
+            args.append(shrine)
+        return self.db.execute(q + " ORDER BY at", args).fetchall()
 
     def job_history(self, user):
         """Every Job this Trainer has scenes in, so progress in a Job they left is kept."""
@@ -243,10 +301,12 @@ class Store:
             "SELECT job, COUNT(DISTINCT thread_id) scenes, COUNT(*) pairs "
             "FROM job_scenes WHERE user_id=? GROUP BY job ORDER BY job", (user,)).fetchall()
 
-    def new_job_claim(self, thread_id, claimant, job):
+    def new_job_claim(self, thread_id, claimant, job, shrine=""):
+        """The shrine is captured on the claim, not read when somebody presses: a Warden who
+        switches shrine while a claim is open must not have the scene credited to the new one."""
         cur = self.db.execute(
-            "INSERT INTO job_claims(thread_id,claimant,job,created_at) VALUES(?,?,?,?)",
-            (thread_id, claimant, job, now_iso()))
+            "INSERT INTO job_claims(thread_id,claimant,job,shrine,created_at) VALUES(?,?,?,?,?)",
+            (thread_id, claimant, job, shrine or "", now_iso()))
         self.db.commit()
         return cur.lastrowid
 
@@ -297,7 +357,9 @@ class Store:
         d.execute("DELETE FROM job_scenes WHERE user_id=?", (user,))
         d.execute("DELETE FROM job_presses WHERE user_id=?", (user,))
         d.execute("DELETE FROM job_claims WHERE claimant=? AND passed=0", (user,))
+        d.execute("DELETE FROM job_tells WHERE user_id=?", (user,))
         d.execute("DELETE FROM meta WHERE k LIKE ?", (f"jobrank:{user}:%",))
+        d.execute("DELETE FROM meta WHERE k=?", (f"namedday:{user}",))
         d.execute("INSERT INTO resets VALUES(?,?,?,?)", (user, by, n, now_iso()))
         d.commit()
         return n

@@ -39,6 +39,25 @@ ROWS = [
     [],
     ["Bond shapes", "", "", "", "", "", "", ""],
     ["Rival (mutual, any Trainer)", "", "", "", "", "", "", ""],
+    [],
+    ["Shrine Tells - sixteen tiny quirks, four per shrine. Flavour only."],
+    ["Shrine", "Tell id", "Tell"],
+    ["Thunder", "T1", "In a storm, an Electric-type sometimes turns up nearby."],
+    ["Thunder", "T2", "Their hair lifts and stirs during a storm."],
+    ["Thunder", "T3", "Lightning rarely seems to land near them."],
+    ["Thunder", "T4", "Door handles spark at them more than at anyone else."],
+    ["Ice", "I1", "In cold weather they often find a frosted gift at their door."],
+    ["Ice", "I2", "Their hands are always cold to the touch."],
+    ["Ice", "I3", "Their breath fogs less than other people's."],
+    ["Ice", "I4", "They rarely slip on ice."],
+    ["Sea", "S1", "A seabird is often overhead, even in the Desert."],
+    ["Sea", "S2", "They always seem to know which way the tide is turning."],
+    ["Sea", "S3", "A faint salt smell clings to them, even in the Desert."],
+    ["Sea", "S4", "Plain water tastes faintly of the sea to them."],
+    ["Fire", "F1", "Their campfires rarely go out overnight."],
+    ["Fire", "F2", "They sometimes glimpse a face in black glass."],
+    ["Fire", "F3", "Their hands are always warm to the touch."],
+    ["Fire", "F4", "Candles and lamps seem to burn brighter around them."],
 ]
 
 # The five Jobs whose Master effect posts to the Board, or writes nothing.
@@ -99,6 +118,57 @@ def test_missing_header_is_loud():
         assert "header" in str(e).lower()
     else:
         raise AssertionError("a missing header should raise, not return an empty list")
+
+
+def test_tells_parse():
+    d = jobs.parse(via_csv(ROWS))
+    assert len(d.tells) == 16, len(d.tells)
+    for shrine in ("Thunder", "Ice", "Sea", "Fire"):
+        assert len(d.shrine_tells(shrine)) == 4, shrine
+    assert d.tell("T1").shrine == "Thunder"
+    assert d.tell("f4").shrine == "Fire"          # ids are matched case-insensitively
+    assert d.tell("Z9") is None
+    # every id is unique, since ids are the stable key and the wording is not
+    assert len({t.tell_id for t in d.tells}) == 16
+    # the Jobs block is untouched by the tells block below it
+    assert len(d.jobs) == 20
+
+
+def test_tells_are_found_even_if_rows_move():
+    shifted = [["x"] * 8] * 12 + ROWS
+    assert len(jobs.parse(via_csv(shifted)).tells) == 16
+
+
+def test_a_missing_tells_block_is_not_fatal():
+    """The tells are flavour. The Job system must still work without them."""
+    rows = [r for r in ROWS if not (r and str(r[0]).lower().startswith("shrine tells"))]
+    rows = [r for r in rows if not (len(r) > 1 and r[1] in
+                                    ("T1", "T2", "T3", "T4", "I1", "I2", "I3", "I4",
+                                     "S1", "S2", "S3", "S4", "F1", "F2", "F3", "F4"))]
+    d = jobs.parse(via_csv(rows))
+    assert d.tells == []
+    assert len(d.jobs) == 20
+    assert d.shrine_tells("Thunder") == []
+
+
+def test_shrine_map():
+    assert set(logic.SHRINES) == {"Thunder", "Ice", "Sea", "Fire"}
+    assert logic.shrine_biomes("Sea") == ["Beach", "Desert"]
+    assert logic.shrine_biomes("Thunder") == ["Hill"]
+    assert logic.shrine_biomes("Nope") == []
+    # the union of the four tracks is exactly the Shrinewarden's Where on the sheet
+    union = {b for s in logic.SHRINES for b in logic.shrine_biomes(s)}
+    d = jobs.parse(via_csv(ROWS))
+    assert union == {p.strip() for p in d.job("Shrinewarden").where.split(",")}
+    assert logic.shrine_label("Sea") == "Sea Shrine (Saltreach, Chichenote)"
+    assert logic.shrine_label("Ice") == "Ice Shrine (Cryonne)"
+
+
+def test_tells_due_per_rank():
+    # Novice gives none on purpose, so nobody takes the Job just for the quirks
+    assert logic.tells_due(1) == 0
+    assert logic.tells_due(2) == 1
+    assert logic.tells_due(3) == 2
 
 
 def test_shrinewarden_sits_where_the_shrines_are():

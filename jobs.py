@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 TTL = 1800          # seconds. Jobs change rarely, so this is read every half hour.
 GID = "1166939416"  # the Game Data tab
 MAX_ROWS = 40       # never read further than this past the header
+MAX_TELL_ROWS = 60  # the same guard for the shrine tells block
 
 BIOME_CHOICE = "one biome of your choice"
 
@@ -51,8 +52,24 @@ class Job:
 
 
 @dataclass
+class Tell:
+    shrine: str
+    tell_id: str
+    text: str
+
+
+@dataclass
 class JobData:
     jobs: list = field(default_factory=list)
+    tells: list = field(default_factory=list)
+
+    def shrine_tells(self, shrine):
+        low = (shrine or "").strip().lower()
+        return [t for t in self.tells if t.shrine.lower() == low]
+
+    def tell(self, tell_id):
+        low = (tell_id or "").strip().lower()
+        return next((t for t in self.tells if t.tell_id.lower() == low), None)
 
     def job(self, name):
         low = (name or "").strip().lower()
@@ -101,7 +118,31 @@ def parse(rows) -> JobData:
                           _cell(r, 4), effect, _cell(r, 6), chron))
     if not d.jobs:
         raise RuntimeError("Found the Job header row but no Jobs under it.")
+    d.tells = parse_tells(rows)
     return d
+
+
+def parse_tells(rows):
+    """The sixteen shrine tells. Located by the block's title rather than by row number, so
+    inserting rows above it cannot silently empty the list. A missing block is not an error -
+    the tells are flavour, and the rest of the Job system must keep working without them."""
+    start = None
+    for i, r in enumerate(rows):
+        if _cell(r, 0).lower().startswith("shrine tells"):
+            start = i + 1
+            break
+    if start is None:
+        return []
+    # skip the header row if it is there
+    if _cell(rows[start], 1).lower() in ("tell id", "id"):
+        start += 1
+    out = []
+    for r in rows[start:start + MAX_TELL_ROWS]:
+        shrine, tid, text = _cell(r, 0), _cell(r, 1), _cell(r, 2)
+        if not shrine or not tid:
+            break
+        out.append(Tell(shrine, tid, text))
+    return out
 
 
 class Jobs:
