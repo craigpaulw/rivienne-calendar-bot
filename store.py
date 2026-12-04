@@ -444,7 +444,7 @@ class Store:
         d.execute("DELETE FROM job_claims WHERE claimant=? AND passed=0", (user,))
         d.execute("DELETE FROM job_tells WHERE user_id=?", (user,))
         d.execute("DELETE FROM meta WHERE k LIKE ?", (f"jobrank:{user}:%",))
-        d.execute("DELETE FROM meta WHERE k=?", (f"namedday:{user}",))
+        d.execute("DELETE FROM meta WHERE k=?", (f"wayshrine:{user}",))
         d.execute("INSERT INTO resets VALUES(?,?,?,?)", (user, by, n, now_iso()))
         d.commit()
         return n

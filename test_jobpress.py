@@ -629,20 +629,20 @@ def test_rank_announcement_names_the_shrine_and_repeats_per_shrine():
     assert any("Tender of the Ice Shrine" in m for m in said), said
 
 
-def test_the_named_day_is_once_ever_not_once_per_shrine():
+def test_the_wayshrine_is_once_ever_not_once_per_shrine():
     s = setup()
     become_warden(s, "Thunder")
     for n in range(32):
         press(claim(s, thread=1000 + n, job="Shrinewarden", shrine="Thunder"), User(500 + n))
-    assert any("name a day that the island keeps" in m for m in said), said
-    assert s.get("namedday:1") == "Thunder"
+    assert any("raise a wayshrine to the Thunder Shrine in another biome" in m for m in said), said
+    assert s.get("wayshrine:1") == "Thunder"
     said.clear()
     s.set_shrine(CRAIG, "Fire")
     for n in range(32):
         press(claim(s, thread=1100 + n, job="Shrinewarden", shrine="Fire"), User(600 + n))
     assert any("Elder of the Fire Shrine" in m for m in said), said
-    assert any("already theirs, from an earlier shrine" in m for m in said), said
-    assert s.get("namedday:1") == "Thunder"       # unchanged
+    assert any("wayshrine is already raised, from an earlier shrine" in m for m in said), said
+    assert s.get("wayshrine:1") == "Thunder"       # unchanged
 
 
 def test_a_claim_keeps_its_shrine_when_the_warden_switches():
@@ -757,7 +757,7 @@ def test_reset_clears_shrine_progress_and_tells():
     assert s.job_choice(CRAIG) is None
     assert s.tells(CRAIG) == []
     assert s.job_scene_count(CRAIG, "Shrinewarden", shrine="Thunder") == 0
-    assert s.get("namedday:1") is None
+    assert s.get("wayshrine:1") is None
 
 
 # ---------- the Chronicle's list now comes off the sheet ----------

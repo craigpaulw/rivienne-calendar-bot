@@ -480,7 +480,7 @@ def job_embed(member, j, row, c, data=None):
                           value=f"Your home region: this Job ranks up at {th[0]} and {th[1]} "
                                 f"scenes.", inline=False)
 
-    used = store.get(f"namedday:{member.id}")
+    used = store.get(f"wayshrine:{member.id}")
     effect_note = ""
     if warden:
         if used:
@@ -894,15 +894,16 @@ async def announce_job_rank(guild, user_id, j, rank, shrine=""):
     if rank < 2:
         return
 
-    # The named day is once ever per Warden, not once per shrine. Recorded whether or not there
+    # The wayshrine is once ever per Warden, not once per shrine. Recorded whether or not there
     # is a channel to announce it in.
     extra = ""
     if shrine and rank >= 3:
-        if store.get(f"namedday:{user_id}"):
-            extra = " The named day is already theirs, from an earlier shrine."
+        if store.get(f"wayshrine:{user_id}"):
+            extra = " Their wayshrine is already raised, from an earlier shrine."
         else:
-            store.put(f"namedday:{user_id}", shrine)
-            extra = " They may now name a day that the island keeps, once ever."
+            store.put(f"wayshrine:{user_id}", shrine)
+            extra = (f" They may now raise a wayshrine to the {shrine} Shrine in another biome,"
+                     " once ever.")
     if not CALENDAR_CHANNEL:
         return
     held = j.title(rank) + (f" of the {shrine} Shrine" if shrine else "")
