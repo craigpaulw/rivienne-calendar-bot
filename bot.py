@@ -31,6 +31,7 @@ GUILD_ID = env_int("GUILD_ID")
 CALENDAR_CHANNEL = env_int("CALENDAR_CHANNEL_ID")
 CHRONICLE_CHANNEL = env_int("CHRONICLE_CHANNEL_ID")
 SCENES_CHANNEL = env_int("SCENES_CHANNEL_ID")
+BOARD_CHANNEL = env_int("BOARD_CHANNEL_ID")
 STAFF_ROLE = env_int("STAFF_ROLE_ID")
 GUILD = discord.Object(id=GUILD_ID) if GUILD_ID else None
 
@@ -68,10 +69,41 @@ def plays_too(c) -> set:
     return {int(x) for x in re.findall(r"\d{15,}", raw)}
 
 
-def per_scene(c) -> bool:
-    """How a witnessed Job scene is credited. Set 'Job scene credit' in Bot settings to
-    'per partner' if one scene with three witnesses should count three."""
-    return "partner" not in c.settings.get("job scene credit", "per scene").lower()
+def setting_int(c, name, default):
+    m = re.search(r"\d+", c.settings.get(name, "") or "")
+    return int(m.group(0)) if m else default
+
+
+def trainer_for(user_id):
+    try:
+        return rostersheet.by_discord(user_id)
+    except Exception:
+        log.exception("could not read the roster")
+        return None
+
+
+def job_thresholds(c, user_id, j, row=None, shrine=None):
+    """(rank 2, Master) for this player in this Job. 8 and 32 by default, from Bot settings.
+    A Homegrown with Settled In (Class Level 3) reaches them at 6 and 24 in Jobs in their
+    declared home region. The class, level and region come from the Bot Roster."""
+    base = (setting_int(c, "job rank 2 scenes", logic.JOB_RANK2),
+            setting_int(c, "job master scenes", logic.JOB_RANK3))
+    if j is None:
+        return base
+    t = trainer_for(user_id)
+    if not t or not logic.settled_in(t.cls, t.level, t.region):
+        return base
+    biome = rowget(row, "biome") if (j.picks_biome and rowget(row, "job") == j.name) else ""
+    if shrine is None:
+        shrine = rowget(row, "shrine") if is_warden(j) else ""
+    if not logic.job_in_region(t.region, j.where, biome, shrine):
+        return base
+    return (setting_int(c, "homegrown rank 2 scenes", logic.HOMEGROWN_RANK2),
+            setting_int(c, "homegrown master scenes", logic.HOMEGROWN_RANK3))
+
+
+def job_rank_for(c, user_id, j, scenes, row=None, shrine=None):
+    return logic.job_rank(scenes, job_thresholds(c, user_id, j, row, shrine))
 
 
 def is_staff(member) -> bool:
@@ -363,11 +395,53 @@ def where_text(j, biome, shrine):
     return logic.where_label(j.where)
 
 
-def tell_lines(user_id, shrine, data):
+def tell_lines(user_id, data, shrine=None, job=None):
     out = []
-    for t in store.tells(user_id, shrine):
+    for t in store.tells(user_id, shrine, job):
         tl = data.tell(t["tell_id"]) if data else None
         out.append(f"- {tl.text}" if tl else f"- {t['tell_id']}")
+    return out
+
+
+def job_status(c, user_id, j, row=None):
+    """(scenes, rank) in a Job, for the shrine being tended if it is the Warden's."""
+    if is_warden(j):
+        shrine = rowget(row, "shrine") if rowget(row, "job") == j.name else ""
+        if not shrine:
+            return 0, 1
+        n = store.job_scene_count(user_id, j.name, shrine=shrine)
+        return n, job_rank_for(c, user_id, j, n, row, shrine)
+    n = store.job_scene_count(user_id, j.name)
+    return n, job_rank_for(c, user_id, j, n, row)
+
+
+def tells_owed(c, user_id, j, data, row=None):
+    """The tells still to pick in a Job other than the Shrinewarden: one at rank 2, a second
+    at Master. Returns (how many, the choices left)."""
+    n = store.job_scene_count(user_id, j.name)
+    rank = job_rank_for(c, user_id, j, n, row)
+    held = {t["tell_id"] for t in store.tells(user_id, job=j.name)}
+    due = logic.tells_due(rank) - len(held)
+    left = [t for t in data.job_tells(j.name) if t.tell_id not in held] if data else []
+    return max(0, due), left
+
+
+def masters_held(c, user_id, data):
+    """Every Job this Trainer has reached Master in, with its Master title. Kept for good,
+    whatever Job they hold now. A Warden is a Master once any shrine reaches Elder."""
+    out = []
+    if not data:
+        return out
+    for r in store.job_history(user_id):
+        j = data.job(r["job"])
+        if not j:
+            continue
+        if is_warden(j):
+            hist = store.shrine_history(user_id, j.name)
+            if any(job_rank_for(c, user_id, j, n, None, s) >= 3 for s, n in hist.items()):
+                out.append(j)
+        elif job_rank_for(c, user_id, j, r["scenes"]) >= 3:
+            out.append(j)
     return out
 
 
@@ -375,18 +449,18 @@ def job_embed(member, j, row, c, data=None):
     """The /job card. row is the job_choice row, or None."""
     biome, shrine = rowget(row, "biome"), rowget(row, "shrine")
     warden = is_warden(j)
-    track = shrine if warden else None
-    scenes = store.job_scene_count(member.id, j.name, per_scene(c),
-                                   shrine=track if warden else None)
-    if warden and not shrine:
-        scenes = 0
-    rank = logic.job_rank(scenes)
-    nxt = logic.job_next(scenes)
+    scenes, rank = job_status(c, member.id, j, row)
+    th = job_thresholds(c, member.id, j, row)
+    nxt = logic.job_next(scenes, th)
 
     title = f"{j.name} - {j.title(rank)}"
     if warden and shrine:
         title = f"{j.name} - {j.title(rank)} of the {shrine} Shrine"
-    emb = discord.Embed(title=title, description=j.remit, colour=0x7B3FE4)
+    group = logic.job_group(j.name)
+    desc = j.remit
+    if group:
+        desc = f"*{group} Job.* {logic.GROUP_LINES.get(group, '')}".rstrip() + "\n\n" + j.remit
+    emb = discord.Embed(title=title, description=desc[:4000], colour=0x7B3FE4)
 
     # A Job whose Remit works everywhere says nothing useful here, so the line is left off.
     place = where_text(j, biome, shrine)
@@ -401,6 +475,10 @@ def job_embed(member, j, row, c, data=None):
         emb.add_field(name="Next rank",
                       value=f"{nxt[0]} more for rank {nxt[1]}, **{j.title(nxt[1])}**"
                       if nxt else "You are a Master")
+        if th != (logic.JOB_RANK2, logic.JOB_RANK3) and th[0] < logic.JOB_RANK2:
+            emb.add_field(name="Settled In",
+                          value=f"Your home region: this Job ranks up at {th[0]} and {th[1]} "
+                                f"scenes.", inline=False)
 
     used = store.get(f"namedday:{member.id}")
     effect_note = ""
@@ -411,29 +489,50 @@ def job_embed(member, j, row, c, data=None):
             effect_note = " (locked until rank 3)"
     elif rank < 3:
         effect_note = " (locked until rank 3)"
-    emb.add_field(name=f"Master effect - {j.master}{effect_note}", value=j.effect, inline=False)
+    emb.add_field(name=f"Master effect - {j.master}{effect_note}", value=j.effect[:1024],
+                  inline=False)
 
     if warden:
         if shrine:
-            mine = tell_lines(member.id, shrine, data)
+            mine = tell_lines(member.id, data, shrine=shrine)
             due = logic.tells_due(rank) - len(mine)
             val = "\n".join(mine) if mine else "None yet"
             if due > 0:
                 val += f"\n**{due} to pick.** Choose from the menu."
             emb.add_field(name=f"Your tells at the {shrine} Shrine", value=val, inline=False)
-        hist = store.shrine_history(member.id, j.name, per_scene(c))
+        hist = store.shrine_history(member.id, j.name)
         others = [s for s in logic.SHRINES if s != shrine and hist.get(s)]
         if others:
             emb.add_field(
                 name="Your other shrines",
-                value="\n".join(f"- {s} Shrine: {j.title(logic.job_rank(hist[s]))}, "
-                                f"{hist[s]} scenes" for s in others), inline=False)
+                value="\n".join(
+                    f"- {s} Shrine: {j.title(job_rank_for(c, member.id, j, hist[s], row, s))}, "
+                    f"{hist[s]} scenes" for s in others), inline=False)
+    else:
+        mine = tell_lines(member.id, data, job=j.name)
+        due, _ = tells_owed(c, member.id, j, data, row)
+        if mine or due:
+            val = "\n".join(mine) if mine else "None yet"
+            if due:
+                val += f"\n**{due} to pick.** Choose from the menu."
+            emb.add_field(name="Your tells", value=val, inline=False)
+        elif rank < 2:
+            emb.add_field(name="Your tells",
+                          value="You pick one at rank 2 and a second at Master. They stay "
+                                "with you for good, even if you change Job.", inline=False)
 
     other_jobs = [r for r in store.job_history(member.id) if r["job"] != j.name]
     if other_jobs:
-        kept = ", ".join(f"{r['job']} ({r['scenes' if per_scene(c) else 'pairs']})"
-                         for r in other_jobs)
-        emb.add_field(name="Kept progress in other Jobs", value=kept, inline=False)
+        parts = []
+        for r in other_jobs:
+            oj = data.job(r["job"]) if data else None
+            if oj and not is_warden(oj):
+                parts.append(f"{oj.name} - {oj.title(job_rank_for(c, member.id, oj, r['scenes']))}"
+                             f" ({r['scenes']})")
+            else:
+                parts.append(f"{r['job']} ({r['scenes']})")
+        emb.add_field(name="Kept progress in other Jobs", value=", ".join(parts)[:1024],
+                      inline=False)
     emb.set_footer(text=f"{member.display_name} · /jobscene in a scene thread to claim a scene")
     return emb
 
@@ -458,22 +557,29 @@ async def shrine_autocomplete(interaction: discord.Interaction, current: str):
             for s in logic.SHRINES if cur in s.lower()][:25]
 
 
+ROLE_TOO_LOW = ("I could not change your Job role on the server. A member of staff needs to "
+                "give the bot Manage Roles and drag its own role above all the Job roles.")
+
+
 async def sync_job_role(guild, user_id, job_name, data=None):
     """One Discord role per Job: given on taking it, removed on leaving. Created if missing, with
-    no colour, so Craig can name and colour them in Discord afterwards. Never raises into a
-    command - a missing permission must not stop a player picking a Job."""
+    no colour, so Craig can name and colour them in Discord afterwards. Roles named after a
+    retired Job are taken off too. Never raises into a command - a missing permission must not
+    stop a player picking a Job. Returns a line for the player when the roles could not be
+    changed, or "" when all is well."""
     if guild is None:
-        return
+        return ""
     try:
         names = set(data.names()) if data else set()
     except Exception:
         names = set()
     if not names:
-        return
+        return ""
+    names |= set(logic.RETIRED_JOBS)
     try:
         member = guild.get_member(user_id) or await guild.fetch_member(user_id)
     except Exception:
-        return
+        return ""
     try:
         for r in list(getattr(member, "roles", [])):
             if r.name in names and r.name != job_name:
@@ -483,8 +589,10 @@ async def sync_job_role(guild, user_id, job_name, data=None):
     except discord.Forbidden:
         log.warning("cannot manage Job roles: the bot needs Manage Roles, with its own role "
                     "above the Job roles")
+        return ROLE_TOO_LOW
     except Exception:
         log.exception("Job role sync failed")
+    return ""
 
 
 class PickerView(discord.ui.View):
@@ -566,8 +674,7 @@ class ShrineSelect(discord.ui.Select):
         store.set_shrine(interaction.user.id, shrine)
         self.view.stop()
         c = sheet.get()
-        had = store.job_scene_count(interaction.user.id, logic.SHRINE_JOB, per_scene(c),
-                                    shrine=shrine)
+        had = store.job_scene_count(interaction.user.id, logic.SHRINE_JOB, shrine=shrine)
         back = f" You pick up where you left off, at {had} scenes." if had else ""
         await redraw(interaction, f"You tend the **{logic.shrine_label(shrine)}**.{back}")
 
@@ -603,6 +710,44 @@ class TellSelect(discord.ui.Select):
                                   + (tl.text if tl else ""))
 
 
+class JobTellSelect(discord.ui.Select):
+    """A Job's tells: one at rank 2, a second at Master, from that Job's four. Yours for good,
+    even after you change Job. Flavour only."""
+
+    def __init__(self, job_name, choices, rank):
+        super().__init__(
+            placeholder=f"Pick a {job_name} tell",
+            min_values=1, max_values=1,
+            options=[discord.SelectOption(label=t.text[:100], value=t.tell_id,
+                                          description=(t.kind or None))
+                     for t in choices])
+        self.job_name, self.rank = job_name, rank
+
+    async def callback(self, interaction: discord.Interaction):
+        if not owns(self, interaction):
+            return await interaction.response.send_message("Not yours to pick.", ephemeral=True)
+        c = sheet.get()
+        try:
+            data = jobsheet.get()
+        except Exception:
+            data = None
+        j = data.job(self.job_name) if data else None
+        tid = self.values[0]
+        if j is None or not data.tell(tid) or data.tell(tid).job != j.name:
+            return await interaction.response.send_message("That tell is not available.",
+                                                           ephemeral=True)
+        due, _ = tells_owed(c, interaction.user.id, j, data, store.job_choice(interaction.user.id))
+        if due <= 0:
+            return await interaction.response.send_message(
+                f"You have no {j.name} tell left to pick.", ephemeral=True)
+        if not store.add_tell(interaction.user.id, "", tid, self.rank, job=j.name):
+            return await interaction.response.send_message("You already have that tell.",
+                                                           ephemeral=True)
+        self.view.stop()
+        await redraw(interaction, "That one is yours, and it stays with you, whatever Job you "
+                                  "hold. " + data.tell(tid).text)
+
+
 def picker_for(user_id, j, row, c, data=None):
     """The one menu a card still owes. A shrine comes before its tells, since the tells belong
     to the shrine."""
@@ -611,8 +756,8 @@ def picker_for(user_id, j, row, c, data=None):
         if not shrine:
             return PickerView(user_id, ShrineSelect())
         if data:
-            scenes = store.job_scene_count(user_id, j.name, per_scene(c), shrine=shrine)
-            rank = logic.job_rank(scenes)
+            scenes = store.job_scene_count(user_id, j.name, shrine=shrine)
+            rank = job_rank_for(c, user_id, j, scenes, row, shrine)
             held = {t["tell_id"] for t in store.tells(user_id, shrine)}
             if logic.tells_due(rank) - len(held) > 0:
                 left = [t for t in data.shrine_tells(shrine) if t.tell_id not in held]
@@ -621,6 +766,12 @@ def picker_for(user_id, j, row, c, data=None):
         return None
     if j.picks_biome and not biome:
         return PickerView(user_id, BiomeSelect(j.name))
+    if data:
+        due, left = tells_owed(c, user_id, j, data, row)
+        if due and left:
+            n = store.job_scene_count(user_id, j.name)
+            return PickerView(user_id, JobTellSelect(j.name, left,
+                                                     job_rank_for(c, user_id, j, n, row)))
     return None
 
 
@@ -652,8 +803,7 @@ async def job_cmd(interaction: discord.Interaction, job: str = None, biome: str 
         store.set_shrine(interaction.user.id, shrine)
         row = store.job_choice(interaction.user.id)
         j = data.job(logic.SHRINE_JOB)
-        had = store.job_scene_count(interaction.user.id, logic.SHRINE_JOB, per_scene(c),
-                                    shrine=shrine)
+        had = store.job_scene_count(interaction.user.id, logic.SHRINE_JOB, shrine=shrine)
         back = f" You pick up where you left off, at {had} scenes." if had else ""
         pick = picker_for(interaction.user.id, j, row, c, data)
         return await interaction.response.send_message(
@@ -698,7 +848,7 @@ async def job_cmd(interaction: discord.Interaction, job: str = None, biome: str 
     was = rowget(row, "job") or None
     store.set_job(interaction.user.id, j.name, biome or "", shrine or "")
     row = store.job_choice(interaction.user.id)
-    await sync_job_role(interaction.guild, interaction.user.id, j.name, data)
+    role_note = await sync_job_role(interaction.guild, interaction.user.id, j.name, data)
     note = ""
     if was and was != j.name:
         note = f"You left **{was}**, and its scenes are kept for if you go back to it.\n"
@@ -711,6 +861,8 @@ async def job_cmd(interaction: discord.Interaction, job: str = None, biome: str 
     elif j.picks_biome and not biome:
         note += f"**{j.name}**'s Remit applies in one biome. Pick where your house stands below.\n"
     pick = picker_for(interaction.user.id, j, row, c, data)
+    if role_note:
+        note += role_note + "\n"
     await interaction.response.send_message(
         note + f"Your Job is **{j.name}**.",
         embed=job_embed(interaction.user, j, row, c, data), ephemeral=True,
@@ -755,6 +907,7 @@ async def announce_job_rank(guild, user_id, j, rank, shrine=""):
         return
     held = j.title(rank) + (f" of the {shrine} Shrine" if shrine else "")
     what = f"a **{held}**" if rank == 2 else f"the **{held}**, a Master of the Job"
+    extra += " They pick a tell with `/job`."
     await say(CALENDAR_CHANNEL, content=f"<@{user_id}> is now {what} ({j.name}).{extra}")
 
 
@@ -788,9 +941,9 @@ async def jobscene_cmd(interaction: discord.Interaction, job: str = None):
                 f"first - your {rowget(row, 'job')} scenes are kept either way.", ephemeral=True)
         if not row:
             store.set_job(interaction.user.id, j.name, "")
-            await sync_job_role(interaction.guild, interaction.user.id, j.name, data)
+            role_note = await sync_job_role(interaction.guild, interaction.user.id, j.name, data)
             row = store.job_choice(interaction.user.id)
-            note = f"Your Job is now **{j.name}**.\n"
+            note = f"Your Job is now **{j.name}**.\n" + (role_note + "\n" if role_note else "")
             if j.picks_biome:
                 note += (f"**{j.name}**'s Remit applies in one biome - run `/job` when you get a "
                          f"moment and pick where your house stands.\n")
@@ -814,6 +967,14 @@ async def jobscene_cmd(interaction: discord.Interaction, job: str = None):
     if store.open_job_claim(ch.id, interaction.user.id, j.name, logic.PRESS_DAYS):
         return await interaction.response.send_message(
             "You already have an open Job scene claim in this thread.", ephemeral=True)
+    if store.thread_counted(interaction.user.id, ch.id):
+        return await interaction.response.send_message(
+            "This scene has already counted as one of your Job scenes. One scene counts once.",
+            ephemeral=True)
+    week = logic.week_key(now_local(sheet.get()).date())
+    if store.week_used(interaction.user.id, week):
+        note += ("You have already counted your Job scene for this week, so this one can be "
+                 "witnessed from Monday.\n")
     cid = store.new_job_claim(ch.id, interaction.user.id, j.name, shrine)
     store.add_job_press(cid, interaction.user.id, True)
     view = discord.ui.View(timeout=None)
@@ -827,7 +988,7 @@ async def jobscene_cmd(interaction: discord.Interaction, job: str = None):
         note +
         f"{interaction.user.mention} is claiming a witnessed {what} for this scene.{where}\n"
         f"Another player who was in it, press the button. A Contest Master or NPC does not count. "
-        f"A Job scene counts once a week with any one other player, so a new partner always counts. "
+        f"One witnessed Job scene counts each week, whichever Job it is for. "
         f"The claim stays open for {logic.PRESS_DAYS} days.", view=view)
     msg = await interaction.original_response()
     store.set_job_claim_message(cid, msg.id)
@@ -860,28 +1021,35 @@ async def handle_job_press(interaction, cid):
     week = logic.week_key(now_local(c).date())
     shrine = rowget(claim, "shrine")
     track = shrine if shrine else None
-    before = store.job_scene_count(claim["claimant"], claim["job"], per_scene(c), shrine=track)
+    before = store.job_scene_count(claim["claimant"], claim["job"], shrine=track)
+    if store.thread_counted(claim["claimant"], claim["thread_id"]):
+        store.mark_job_passed(cid)
+        return await interaction.followup.send(
+            f"Noted. This scene has already counted for <@{claim['claimant']}>, so the total "
+            f"stays at {before}.", ephemeral=True)
     fresh = store.add_job_scene(claim["claimant"], claim["job"], user.id, week,
                                 claim["thread_id"], shrine)
     if not fresh:
         return await interaction.followup.send(
-            f"You and <@{claim['claimant']}> have already counted a **{claim['job']}** Job scene "
-            "together this week. Scene as much as you like; it counts again next week, or now with "
-            "a different player.", ephemeral=True)
+            f"<@{claim['claimant']}> has already counted a Job scene this week. One witnessed Job "
+            "scene counts a week, whichever Job it is for. The claim stays open, so press again "
+            "from Monday and it will count then.", ephemeral=True)
     store.mark_job_passed(cid)
-    after = store.job_scene_count(claim["claimant"], claim["job"], per_scene(c), shrine=track)
+    after = store.job_scene_count(claim["claimant"], claim["job"], shrine=track)
     label = f"**{claim['job']}**" + (f" at the **{shrine} Shrine**" if shrine else "")
     if j and after > before:
+        crow = store.job_choice(claim["claimant"])
         await announce_job_rank(interaction.guild, claim["claimant"], j,
-                                logic.job_rank(after), shrine)
+                                job_rank_for(c, claim["claimant"], j, after, crow,
+                                             shrine if shrine else None), shrine)
     if after > before:
         await interaction.followup.send(
             f"Witnessed. That is {after} witnessed {label} scenes for <@{claim['claimant']}>.",
             ephemeral=True)
     else:
         await interaction.followup.send(
-            f"Witnessed, and your week with <@{claim['claimant']}> is now used up. This scene was "
-            f"already counted, so the total stays at {after}.", ephemeral=True)
+            f"Witnessed. This scene was already counted, so the total stays at {after}.",
+            ephemeral=True)
     names = [f"<@{u}>" for u, k in store.job_presses(cid) if k]
     try:
         await interaction.message.edit(
@@ -919,22 +1087,28 @@ async def profile_cmd(interaction: discord.Interaction, player: discord.Member =
     j = data.job(rowget(row, "job")) if (data and row) else None
     if j:
         shrine = rowget(row, "shrine") if is_warden(j) else ""
-        track = shrine if is_warden(j) else None
-        scenes = store.job_scene_count(who.id, j.name, per_scene(c), shrine=track)
-        rank = logic.job_rank(scenes)
+        scenes, rank = job_status(c, who.id, j, row)
         held = j.title(rank) + (f" of the {shrine} Shrine" if shrine else "")
-        emb.add_field(name="Job", value=f"{j.name} - {held}", inline=False)
+        group = logic.job_group(j.name)
+        emb.add_field(name="Job", value=f"{j.name} - {held}" + (f" ({group})" if group else ""),
+                      inline=False)
         if is_warden(j):
-            hist = store.shrine_history(who.id, j.name, per_scene(c))
+            hist = store.shrine_history(who.id, j.name)
             others = [s for s in logic.SHRINES if s != shrine and hist.get(s)]
             if others:
                 emb.add_field(name="Other shrines", value=", ".join(
-                    f"{s}: {j.title(logic.job_rank(hist[s]))}" for s in others), inline=False)
-            mine = tell_lines(who.id, None, data)
-            if mine:
-                emb.add_field(name="Tells", value="\n".join(mine), inline=False)
+                    f"{s}: {j.title(job_rank_for(c, who.id, j, hist[s], row, s))}"
+                    for s in others), inline=False)
     elif row:
         emb.add_field(name="Job", value=rowget(row, "job"), inline=False)
+    # Tells and Master titles are for good, whatever Job is held now.
+    masters = [m for m in masters_held(c, who.id, data) if not (j and m.name == j.name)]
+    if masters:
+        emb.add_field(name="Master of", value=", ".join(f"{m.name} ({m.master})" for m in masters),
+                      inline=False)
+    mine = tell_lines(who.id, data)
+    if mine:
+        emb.add_field(name="Tells", value="\n".join(mine)[:1024], inline=False)
 
     stamps = store.count(who.id)
     rung = logic.rung_for(stamps, c.ladder)
@@ -1032,10 +1206,9 @@ FIXED_ENTRY_TYPES = ["Landmark (founders)", "Master Contest win"]
 # Only used if the Character Sheet cannot be read at the moment somebody runs /chronicle.
 # The live list comes from the sheet, so this copy is a safety net, not the source of truth.
 FALLBACK_ENTRY_TYPES = [
-    "Press - Editor", "Artist - Laureate", "Nurse - Physician", "Costumer - Designer",
-    "Chef - Head Cook", "Mystic - Oracle", "Coastguard - Lifesaver", "Ranger - Old Hand",
-    "Shrinewarden - Elder", "Mountaineer - Pathfinder", "Archaeologist - Old Bones",
-    "Researcher - Chair", "Safety Officer - Chief Inspector", "HR Manager - Head of People",
+    "Costumer - Designer", "Caller - Herald", "Writer - Biographer", "Artist - Laureate",
+    "Mystic - Oracle", "Shrinewarden - Elder", "Gravekeeper - Keeper", "Coastguard - Captain",
+    "Officer - Inspector", "Envoy - Ambassador", "Researcher - Chair", "Nurse - Physician",
     "Innkeeper - Host",
 ]
 
@@ -1112,6 +1285,166 @@ async def chronicle_cmd(interaction: discord.Interaction, kind: str,
         preview + "This goes into the Chronicle for good. It can't be edited or removed afterwards.",
         view=ConfirmEntry(interaction.user.id, kind, entry, named), ephemeral=True,
         allowed_mentions=discord.AllowedMentions.none())
+
+
+# ---------- the Board: Master effects that are posted, not recorded, and Fixer debts ----------
+#
+# Five Jobs' Master effects go to the Board rather than the Chronicle: Builder, Musician,
+# Bookmaker, Skywatcher and Fixer. Which ones is read off the sheet (a Master effect that says
+# "to the Board"), so a reworded Job follows. Smuggler, Ranger and Rancher write nothing.
+# Unlike the Chronicle, the Board is a notice board: posts are current, not history.
+
+def board_types():
+    try:
+        return jobsheet.get().board_kinds()
+    except Exception:
+        log.exception("could not read the Jobs for the Board list")
+        return ["Builder - Master Builder", "Musician - Bandleader", "Bookmaker - Banker",
+                "Fixer - Patron", "Skywatcher - Stormcaller"]
+
+
+async def board_type_autocomplete(interaction: discord.Interaction, current: str):
+    cur = current.lower()
+    return [app_commands.Choice(name=n[:100], value=n) for n in board_types() if cur in n.lower()][:25]
+
+
+@tree.command(name="board", description="Post a Master effect to the Board", guild=GUILD)
+@app_commands.describe(kind="Which Master effect", post="What you are putting up")
+@app_commands.autocomplete(kind=board_type_autocomplete)
+async def board_cmd(interaction: discord.Interaction, kind: str,
+                    post: app_commands.Range[str, 5, 600]):
+    if not BOARD_CHANNEL:
+        return await interaction.response.send_message(
+            "The Board channel is not set up yet. Ask a member of staff.", ephemeral=True)
+    allowed = board_types()
+    kind = next((k for k in allowed if k.lower() == kind.strip().lower()), None)
+    if kind is None:
+        return await interaction.response.send_message(
+            "That is not one of the Board's post kinds. Pick one from the list as you type:\n"
+            + "\n".join(f"- {k}" for k in allowed), ephemeral=True)
+    emb = discord.Embed(title=kind, description=post, colour=0xA68000)
+    emb.set_footer(text=f"Posted by {interaction.user.display_name}")
+    msg = await say(BOARD_CHANNEL, embed=emb)
+    await interaction.response.send_message(f"Posted to the Board. {msg.jump_url}", ephemeral=True)
+
+
+DEBT_WORDS = {"owed": "Owed", "repaid": "Repaid", "defaulted": "Defaulted"}
+
+
+def debt_embed(d):
+    holder = d["handed_to"] or d["fixer"]
+    lines = [f"<@{d['debtor']}> owes <@{holder}> one favour, named later."]
+    if d["helped"]:
+        lines.append(f"For: {d['helped']}")
+    if d["handed_to"]:
+        lines.append(f"Brokered by <@{d['fixer']}> and handed on.")
+    lines.append("A favour is one scene, never harms a Pokémon and never touches a Contest.")
+    emb = discord.Embed(title=f"Debt #{d['id']} - {DEBT_WORDS.get(d['status'], d['status'])}",
+                        description="\n".join(lines), colour=0x555555 if d["status"] != "owed"
+                        else 0xA68000)
+    return emb
+
+
+async def refresh_debt(did):
+    d = store.debt(did)
+    if not d or not d["channel_id"] or not d["message_id"]:
+        return
+    try:
+        ch = bot.get_channel(d["channel_id"]) or await bot.fetch_channel(d["channel_id"])
+        msg = await ch.fetch_message(d["message_id"])
+        await msg.edit(embed=debt_embed(d))
+    except discord.HTTPException:
+        log.warning("could not update debt %s on the Board", did)
+
+
+def holds_fixer(user_id):
+    return rowget(store.job_choice(user_id), "job") == logic.FIXER_JOB
+
+
+debt_group = app_commands.Group(name="debt", description="Fixer debts on the Board",
+                                guild_ids=[GUILD_ID] if GUILD_ID else None)
+
+
+@debt_group.command(name="post", description="Fixer: post a debt to the Board")
+@app_commands.describe(owed_by="The Trainer who got something through you",
+                       helped_with="What you got them, in a few words")
+async def debt_post(interaction: discord.Interaction, owed_by: discord.Member,
+                    helped_with: app_commands.Range[str, 3, 200]):
+    if not holds_fixer(interaction.user.id):
+        return await interaction.response.send_message(
+            "Only a Fixer posts debts. Take the Job with `/job` first.", ephemeral=True)
+    if owed_by.id == interaction.user.id or owed_by.bot:
+        return await interaction.response.send_message("Nobody owes themselves.", ephemeral=True)
+    if not BOARD_CHANNEL:
+        return await interaction.response.send_message(
+            "The Board channel is not set up yet. Ask a member of staff.", ephemeral=True)
+    did = store.add_debt(interaction.user.id, owed_by.id, helped_with)
+    msg = await say(BOARD_CHANNEL, content=f"<@{owed_by.id}>", embed=debt_embed(store.debt(did)),
+                    allowed_mentions=discord.AllowedMentions(users=True))
+    store.set_debt_message(did, msg.channel.id, msg.id)
+    await interaction.response.send_message(f"Debt #{did} is on the Board. {msg.jump_url}",
+                                            ephemeral=True)
+
+
+async def _close(interaction, did, status, verb):
+    d = store.debt(did)
+    holder = (d["handed_to"] or d["fixer"]) if d else None
+    if not d or d["status"] != "owed":
+        return await interaction.response.send_message("There is no open debt with that number.",
+                                                       ephemeral=True)
+    if interaction.user.id != holder and not is_staff(interaction.user):
+        return await interaction.response.send_message(
+            "Only the person the favour is owed to can mark it.", ephemeral=True)
+    store.close_debt(did, status, d["handed_to"])
+    await refresh_debt(did)
+    await interaction.response.send_message(f"Debt #{did} marked {verb}.", ephemeral=True)
+
+
+@debt_group.command(name="repaid", description="Mark a debt owed to you as repaid")
+async def debt_repaid(interaction: discord.Interaction, number: int):
+    await _close(interaction, number, "repaid", "repaid")
+
+
+@debt_group.command(name="defaulted", description="Mark a debt owed to you as refused")
+async def debt_defaulted(interaction: discord.Interaction, number: int):
+    await _close(interaction, number, "defaulted", "defaulted")
+
+
+@debt_group.command(name="handon", description="Fixer: repay someone by handing on a debt owed to you")
+@app_commands.describe(number="The debt's number", to="Who it is now owed to")
+async def debt_handon(interaction: discord.Interaction, number: int, to: discord.Member):
+    d = store.debt(number)
+    if not d or d["status"] != "owed":
+        return await interaction.response.send_message("There is no open debt with that number.",
+                                                       ephemeral=True)
+    if interaction.user.id != (d["handed_to"] or d["fixer"]):
+        return await interaction.response.send_message(
+            "Only the person the favour is owed to can hand it on.", ephemeral=True)
+    if to.id == d["debtor"] or to.bot:
+        return await interaction.response.send_message("That would cancel itself out.",
+                                                       ephemeral=True)
+    store.hand_on_debt(number, to.id)
+    await refresh_debt(number)
+    await interaction.response.send_message(f"Debt #{number} is now owed to {to.display_name}.",
+                                            ephemeral=True)
+
+
+@debt_group.command(name="list", description="The open debts you hold and the ones you owe")
+async def debt_list(interaction: discord.Interaction):
+    held = store.debts_held(interaction.user.id)
+    owed = store.debts_owed_by(interaction.user.id)
+    lines = []
+    if held:
+        lines.append("**Owed to you**")
+        lines += [f"- #{d['id']}: <@{d['debtor']}> - {d['helped']}" for d in held]
+    if owed:
+        lines.append("**You owe**")
+        lines += [f"- #{d['id']}: <@{d['handed_to'] or d['fixer']}>" for d in owed]
+    await interaction.response.send_message("\n".join(lines) or "No open debts.", ephemeral=True,
+                                            allowed_mentions=discord.AllowedMentions.none())
+
+
+tree.add_command(debt_group)
 
 
 # ---------- the Chronicle loop ----------

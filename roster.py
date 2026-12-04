@@ -22,6 +22,13 @@ class Trainer:
     archetype: str = ""
     level: str = ""
     discord_id: int = 0
+    commitment: str = ""
+
+    @property
+    def region(self) -> str:
+        """The Homegrown's declared home region, from 'Homegrown - L1 - Region: Greenland'."""
+        m = re.search(r"region\s*:\s*([A-Za-z]+)", self.commitment or "", re.I)
+        return m.group(1).strip().title() if m else ""
 
 
 def _cell(row, i):
@@ -53,6 +60,7 @@ def parse(rows):
             archetype=_cell(r, idx.get("archetype", 3)),
             level=_cell(r, idx.get("class level", 4)),
             discord_id=int(found[0]) if found else 0,
+            commitment=_cell(r, idx.get("commitment", -1)),
         ))
     return out
 

@@ -1,4 +1,4 @@
-"""Reads the twenty Jobs from the master Character Sheet. Read-only; the bot never writes to it.
+"""Reads the Jobs from the master Character Sheet. Read-only; the bot never writes to it.
 
 The Jobs live on the Character Sheet, not on the Calendar Bot's own content sheet, because the
 Player Handbook and the Character Sheet are the master copy. Keeping a second list in here would
@@ -13,13 +13,19 @@ from dataclasses import dataclass, field
 TTL = 1800          # seconds. Jobs change rarely, so this is read every half hour.
 GID = "1166939416"  # the Game Data tab
 MAX_ROWS = 40       # never read further than this past the header
-MAX_TELL_ROWS = 60  # the same guard for the shrine tells block
+MAX_TELL_ROWS = 120 # the same guard for the tells blocks
 
 BIOME_CHOICE = "one biome of your choice"
 
 
 NO_CHRONICLE = ("does not go in the chronicle", "not go in the chronicle",
                 "nothing is written to the chronicle", "never goes in the chronicle")
+
+
+def posts_to_board(effect: str) -> bool:
+    """A Master effect that says to post it to the Board (Builder, Musician, Bookmaker,
+    Skywatcher, Fixer). Read off the effect text, so a reworded Job follows the sheet."""
+    return "to the board" in (effect or "").lower()
 
 
 def writes_to_chronicle(effect: str) -> bool:
@@ -47,15 +53,21 @@ class Job:
         """True for a Job whose Where is 'One biome of your choice' (the Innkeeper)."""
         return BIOME_CHOICE in self.where.lower()
 
+    @property
+    def board(self) -> bool:
+        return posts_to_board(self.effect)
+
     def title(self, rank: int) -> str:
         return {1: self.rank1, 2: self.rank2, 3: self.master}.get(rank, self.rank1)
 
 
 @dataclass
 class Tell:
-    shrine: str
+    shrine: str          # the shrine for a Shrinewarden tell, "" for a Job tell
     tell_id: str
     text: str
+    job: str = ""        # the Job for a Job tell, "" for a shrine tell
+    kind: str = ""       # Companion, Sense, World, Presence, Luck or Mark
 
 
 @dataclass
@@ -65,7 +77,15 @@ class JobData:
 
     def shrine_tells(self, shrine):
         low = (shrine or "").strip().lower()
-        return [t for t in self.tells if t.shrine.lower() == low]
+        return [t for t in self.tells if t.shrine and t.shrine.lower() == low]
+
+    def job_tells(self, job):
+        low = (job or "").strip().lower()
+        return [t for t in self.tells if t.job and t.job.lower() == low]
+
+    def board_kinds(self):
+        """The Board post kinds, one per Job whose Master effect posts to the Board."""
+        return [f"{j.name} - {j.master}" for j in self.jobs if j.board and j.master]
 
     def tell(self, tell_id):
         low = (tell_id or "").strip().lower()
@@ -118,7 +138,7 @@ def parse(rows) -> JobData:
                           _cell(r, 4), effect, _cell(r, 6), chron))
     if not d.jobs:
         raise RuntimeError("Found the Job header row but no Jobs under it.")
-    d.tells = parse_tells(rows)
+    d.tells = parse_tells(rows) + parse_job_tells(rows)
     return d
 
 
@@ -142,6 +162,32 @@ def parse_tells(rows):
         if not shrine or not tid:
             break
         out.append(Tell(shrine, tid, text))
+    return out
+
+
+def parse_job_tells(rows):
+    """Four tells for every Job but the Shrinewarden, whose tells are per shrine. The block
+    sits beside the shrine tells, so it is found by its title cell in whichever column it is
+    in, and read from there: Job | Tell id | Type | Tell. Missing is not an error."""
+    start, col = None, 0
+    for i, r in enumerate(rows):
+        for k in range(len(r)):
+            if _cell(r, k).lower().startswith("job tells"):
+                start, col = i + 1, k
+                break
+        if start is not None:
+            break
+    if start is None:
+        return []
+    if start < len(rows) and _cell(rows[start], col).lower() == "job":
+        start += 1
+    out = []
+    for r in rows[start:start + MAX_TELL_ROWS]:
+        job, tid, kind, text = (_cell(r, col), _cell(r, col + 1), _cell(r, col + 2),
+                                _cell(r, col + 3))
+        if not job or not tid:
+            break
+        out.append(Tell("", tid, text, job, kind))
     return out
 
 
