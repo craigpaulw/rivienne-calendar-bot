@@ -533,7 +533,7 @@ def job_embed(member, j, row, c, data=None):
                 parts.append(f"{r['job']} ({r['scenes']})")
         emb.add_field(name="Kept progress in other Jobs", value=", ".join(parts)[:1024],
                       inline=False)
-    emb.set_footer(text=f"{member.display_name} · /jobscene in a scene thread to claim a scene")
+    emb.set_footer(text=f"{member.display_name} · /job-scene in a scene thread to claim a scene")
     return emb
 
 
@@ -912,7 +912,7 @@ async def announce_job_rank(guild, user_id, j, rank, shrine=""):
     await say(CALENDAR_CHANNEL, content=f"<@{user_id}> is now {what} ({j.name}).{extra}")
 
 
-@tree.command(name="jobscene", description="Claim a witnessed Job scene for the scene in this thread",
+@tree.command(name="job-scene", description="Claim a witnessed Job scene for the scene in this thread",
               guild=GUILD)
 @app_commands.describe(job="Which Job the scene was. Leave empty if you have already picked one")
 @app_commands.autocomplete(job=job_autocomplete)
@@ -920,7 +920,7 @@ async def jobscene_cmd(interaction: discord.Interaction, job: str = None):
     ch = interaction.channel
     if not in_scenes(ch):
         return await interaction.response.send_message(
-            "Use /jobscene inside a scene thread in the Scenes channel.", ephemeral=True)
+            "Use /job-scene inside a scene thread in the Scenes channel.", ephemeral=True)
     try:
         data = jobsheet.get()
     except Exception:
@@ -951,7 +951,7 @@ async def jobscene_cmd(interaction: discord.Interaction, job: str = None):
     else:
         if not row:
             return await interaction.response.send_message(
-                "Which Job was the scene? Run `/jobscene` again and pick one in the **job** option, "
+                "Which Job was the scene? Run `/job-scene` again and pick one in the **job** option, "
                 "or pick your Job first with `/job`. You can change it between Contests as often as "
                 "you like, and progress in a Job you leave is kept.", ephemeral=True)
         j = data.job(rowget(row, "job"))
@@ -1007,7 +1007,7 @@ async def handle_job_press(interaction, cid):
     age = datetime.now(timezone.utc) - datetime.fromisoformat(claim["created_at"])
     if age > timedelta(days=logic.PRESS_DAYS):
         return await interaction.followup.send(
-            "This claim has lapsed. Ask for a new one with /jobscene.", ephemeral=True)
+            "This claim has lapsed. Ask for a new one with /job-scene.", ephemeral=True)
     c = sheet.get()
     counts = (not is_staff(user)) or user.id in plays_too(c)
     store.add_job_press(cid, user.id, counts)
@@ -1186,7 +1186,7 @@ class ConfirmReset(discord.ui.View):
         self.stop()
 
 
-@tree.command(name="reset", description="Staff: set a player's Stamps back to zero (retired Trainer)", guild=GUILD)
+@tree.command(name="stamp-reset", description="Staff: set a player's Stamps back to zero (retired Trainer)", guild=GUILD)
 @app_commands.describe(player="The player whose Trainer has retired")
 async def reset_cmd(interaction: discord.Interaction, player: discord.Member):
     if not staff_only(interaction):

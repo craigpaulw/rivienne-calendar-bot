@@ -350,7 +350,7 @@ def test_jobscene_unknown_job():
 
 
 def test_jobscene_innkeeper_points_at_job():
-    """The /jobscene reply is public, so it points at /job rather than carrying a menu."""
+    """The /job-scene reply is public, so it points at /job rather than carrying a menu."""
     s = setup()
     s.clear_job(CRAIG)
     i = run_jobscene(User(CRAIG), job="Innkeeper")
