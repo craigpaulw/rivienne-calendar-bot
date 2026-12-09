@@ -1111,9 +1111,7 @@ async def profile_cmd(interaction: discord.Interaction, player: discord.Member =
     if mine:
         emb.add_field(name="Tells", value="\n".join(mine)[:1024], inline=False)
 
-    rivals = store.rivals_of(who.id)
-    emb.add_field(name="Rivals", value=", ".join(f"<@{r}>" for r in rivals) if rivals
-                  else "None", inline=False)
+    emb.add_field(name="Rivals", value=rival_lines(who.id)[:1024], inline=False)
     stamps = store.count(who.id)
     rung = logic.rung_for(stamps, c.ladder)
     byn = ([rung[1]] if rung else []) + store.bynames(who.id)
@@ -1149,6 +1147,62 @@ class RivalryButton(discord.ui.DynamicItem[discord.ui.Button],
 
 
 LEDGER_HEAD = "⚔️ **Rivals**"
+RESULTS_HEAD = "⚔️ **Rival results**"
+
+
+def record_text(wins, losses, draws):
+    def n(k, word):
+        return f"{k} {word}" + ("" if k == 1 else ("es" if word == "loss" else "s"))
+    text = f"{n(wins, 'win')}, {n(losses, 'loss')}"
+    return text + (f", {n(draws, 'draw')}" if draws else "")
+
+
+def rival_lines(user):
+    """/profile: each Rival with your head-to-head record, then open requests."""
+    lines = []
+    for r in store.rivalry_rows(user):
+        them = r["other"] if r["asker"] == user else r["asker"]
+        if r["status"] == "rivals":
+            since = (r["closed_at"] or r["created_at"] or "")[:10]
+            lines.append(f"<@{them}>: {record_text(*store.rival_record(user, them))}"
+                         + (f" (since {pretty_day(since)})" if since else ""))
+        elif r["asker"] == user:
+            lines.append(f"<@{them}>: waiting for them to accept")
+        else:
+            lines.append(f"<@{them}>: asked you, answer on their request post")
+    return "\n".join(lines) or "None. Start one with `/rivalry-start`."
+
+
+def pretty_day(iso):
+    try:
+        return datetime.fromisoformat(iso).strftime("%-d %b %Y")
+    except ValueError:
+        return iso
+
+
+def parse_results(text):
+    """The Contest Bot's head-to-head post: [(winner, loser, draw)]."""
+    out = []
+    for line in (text or "").splitlines()[1:]:
+        ids = [int(x) for x in re.findall(r"<@!?(\d+)>", line)]
+        if len(ids) != 2:
+            continue
+        if " beat " in line:
+            out.append((ids[0], ids[1], False))
+        elif " drew with " in line:
+            out.append((ids[0], ids[1], True))
+    return out
+
+
+def take_results(message):
+    """Count a Rival results post from the Contest Bot. Only pairs who are Rivals now count."""
+    added = 0
+    for winner, loser, draw in parse_results(message.content):
+        r = store.rivalry_between(winner, loser, ("rivals",))
+        if r:
+            store.add_rival_result(message.id, winner, loser, draw)
+            added += 1
+    return added
 
 
 def ledger_text():
@@ -1231,7 +1285,8 @@ async def rivalry_start(interaction: discord.Interaction, player: discord.Member
             f"answer.", ephemeral=True)
     rid = store.ask_rivalry(me, player.id)
     await interaction.response.send_message(
-        f"👉 **<@{player.id}>: <@{me}> wants you as their Rival. Accept or Decline below.**",
+        f"👉 **<@{player.id}>: <@{me}> wants you as their Rival. Accept or Decline below.**\n"
+        f"-# Only <@{player.id}> can answer. Anyone else who presses is told so privately.",
         view=rivalry_view(rid), allowed_mentions=discord.AllowedMentions(users=True))
 
 
@@ -1250,7 +1305,8 @@ async def rivalry_end(interaction: discord.Interaction, player: discord.Member):
             f"The Rivalry request between you and <@{player.id}> is withdrawn.", ephemeral=True)
     store.set_rivalry(r["id"], "ended", me)
     await interaction.response.send_message(
-        f"<@{me}> has ended their Rivalry with <@{player.id}>.",
+        f"⚔️ **<@{player.id}>: <@{me}> has ended your Rivalry.**\n"
+        f"Final record for <@{me}>: {record_text(*store.rival_record(me, player.id))}.",
         allowed_mentions=discord.AllowedMentions(users=True))
     await refresh_ledger()
 
@@ -1655,6 +1711,12 @@ async def chronicle_all(c, now_utc):
 
 @bot.event
 async def on_message(message: discord.Message):
+    # The Contest Bot's head-to-head results for each Rivalry, on the Board.
+    if (message.author.bot and message.author != bot.user and BOARD_CHANNEL
+            and message.channel.id == BOARD_CHANNEL
+            and (message.content or "").startswith(RESULTS_HEAD)):
+        take_results(message)
+        return
     if message.author.bot or not message.reference or not message.reference.message_id:
         return
     row = store.chron_by_ask(message.reference.message_id)

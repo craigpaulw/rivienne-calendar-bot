@@ -50,6 +50,9 @@ CREATE TABLE IF NOT EXISTS job_tells(
 CREATE TABLE IF NOT EXISTS rivalries(
   id INTEGER PRIMARY KEY, asker INTEGER, other INTEGER, status TEXT,
   created_at TEXT, closed_at TEXT, ended_by INTEGER);
+CREATE TABLE IF NOT EXISTS rival_results(
+  message_id INTEGER, winner INTEGER, loser INTEGER, draw INTEGER, at TEXT,
+  UNIQUE(message_id, winner, loser));
 CREATE TABLE IF NOT EXISTS debts(
   id INTEGER PRIMARY KEY, fixer INTEGER, debtor INTEGER, helped TEXT, status TEXT,
   handed_to INTEGER, channel_id INTEGER, message_id INTEGER, created_at TEXT, closed_at TEXT);
@@ -428,6 +431,33 @@ class Store:
             "SELECT * FROM rivalries WHERE status='rivals' AND (asker=? OR other=?) ORDER BY id",
             (user, user)).fetchall()
         return [r["other"] if r["asker"] == user else r["asker"] for r in rows]
+
+    def rivalry_rows(self, user):
+        """This Trainer's live Rivalries and open requests, oldest first."""
+        return self.db.execute(
+            "SELECT * FROM rivalries WHERE status IN ('rivals','asked') AND (asker=? OR other=?) "
+            "ORDER BY id", (user, user)).fetchall()
+
+    def add_rival_result(self, message_id, winner, loser, draw=False):
+        """One head-to-head result from the Contest Bot's post. Counted once per post."""
+        self.db.execute(
+            "INSERT OR IGNORE INTO rival_results(message_id,winner,loser,draw,at) "
+            "VALUES(?,?,?,?,?)", (message_id, winner, loser, int(bool(draw)), now_iso()))
+        self.db.commit()
+
+    def rival_record(self, me, them):
+        """(wins, losses, draws) for me against them, across every Rivalry they have had."""
+        wins = losses = draws = 0
+        for r in self.db.execute(
+                "SELECT * FROM rival_results WHERE (winner=? AND loser=?) OR (winner=? AND loser=?)",
+                (me, them, them, me)):
+            if r["draw"]:
+                draws += 1
+            elif r["winner"] == me:
+                wins += 1
+            else:
+                losses += 1
+        return wins, losses, draws
 
     # Fixer debts, posted to the Board
     def add_debt(self, fixer, debtor, helped):
