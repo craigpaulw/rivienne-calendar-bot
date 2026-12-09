@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS job_presses(
 CREATE TABLE IF NOT EXISTS job_tells(
   user_id INTEGER, shrine TEXT, tell_id TEXT, rank INTEGER, at TEXT,
   PRIMARY KEY(user_id, shrine, tell_id));
+CREATE TABLE IF NOT EXISTS rivalries(
+  id INTEGER PRIMARY KEY, asker INTEGER, other INTEGER, status TEXT,
+  created_at TEXT, closed_at TEXT, ended_by INTEGER);
 CREATE TABLE IF NOT EXISTS debts(
   id INTEGER PRIMARY KEY, fixer INTEGER, debtor INTEGER, helped TEXT, status TEXT,
   handed_to INTEGER, channel_id INTEGER, message_id INTEGER, created_at TEXT, closed_at TEXT);
@@ -389,6 +392,42 @@ class Store:
     def job_presses(self, cid):
         return [(r["user_id"], bool(r["counts"])) for r in
                 self.db.execute("SELECT user_id,counts FROM job_presses WHERE claim_id=?", (cid,))]
+
+    # Rivals: mutual, declared by one Trainer and accepted by the other (Handbook, Rivals).
+    # status: asked -> rivals, or declined / withdrawn / ended.
+    def rivalry_between(self, a, b, statuses=("asked", "rivals")):
+        marks = ",".join("?" * len(statuses))
+        return self.db.execute(
+            f"SELECT * FROM rivalries WHERE status IN ({marks}) AND "
+            "((asker=? AND other=?) OR (asker=? AND other=?)) ORDER BY id DESC",
+            (*statuses, a, b, b, a)).fetchone()
+
+    def ask_rivalry(self, asker, other):
+        cur = self.db.execute(
+            "INSERT INTO rivalries(asker,other,status,created_at) VALUES(?,?,?,?)",
+            (asker, other, "asked", now_iso()))
+        self.db.commit()
+        return cur.lastrowid
+
+    def rivalry(self, rid):
+        return self.db.execute("SELECT * FROM rivalries WHERE id=?", (rid,)).fetchone()
+
+    def set_rivalry(self, rid, status, by=None):
+        closed = None if status == "rivals" else now_iso()
+        self.db.execute("UPDATE rivalries SET status=?, closed_at=?, ended_by=? WHERE id=?",
+                        (status, closed, by, rid))
+        self.db.commit()
+
+    def all_rivalries(self):
+        return [(r["asker"], r["other"]) for r in self.db.execute(
+            "SELECT asker, other FROM rivalries WHERE status='rivals' ORDER BY id")]
+
+    def rivals_of(self, user):
+        """Everyone this Trainer is Rivals with now, oldest first."""
+        rows = self.db.execute(
+            "SELECT * FROM rivalries WHERE status='rivals' AND (asker=? OR other=?) ORDER BY id",
+            (user, user)).fetchall()
+        return [r["other"] if r["asker"] == user else r["asker"] for r in rows]
 
     # Fixer debts, posted to the Board
     def add_debt(self, fixer, debtor, helped):

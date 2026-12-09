@@ -1111,6 +1111,9 @@ async def profile_cmd(interaction: discord.Interaction, player: discord.Member =
     if mine:
         emb.add_field(name="Tells", value="\n".join(mine)[:1024], inline=False)
 
+    rivals = store.rivals_of(who.id)
+    emb.add_field(name="Rivals", value=", ".join(f"<@{r}>" for r in rivals) if rivals
+                  else "None", inline=False)
     stamps = store.count(who.id)
     rung = logic.rung_for(stamps, c.ladder)
     byn = ([rung[1]] if rung else []) + store.bynames(who.id)
@@ -1120,6 +1123,136 @@ async def profile_cmd(interaction: discord.Interaction, player: discord.Member =
         emb.set_footer(text="Trainer details come from the roster, which has no Discord ID for "
                             "this account yet.")
     await interaction.response.send_message(embed=emb)
+
+
+# ---------- Rivals ----------
+# Handbook, Rivals: any two Trainers may mutually declare each other Rivals, free, with no
+# Contest Master involved. One asks, the other accepts; either can end it alone (Craig,
+# 9 December). Finishing above a declared Rival pays +1 Renown.
+
+class RivalryButton(discord.ui.DynamicItem[discord.ui.Button],
+                    template=r"rivalry:(?P<act>accept|decline):(?P<rid>\d+)"):
+    def __init__(self, act: str, rid: int):
+        accept = act == "accept"
+        super().__init__(discord.ui.Button(
+            label="Accept" if accept else "Decline",
+            style=discord.ButtonStyle.success if accept else discord.ButtonStyle.secondary,
+            custom_id=f"rivalry:{act}:{rid}"))
+        self.act, self.rid = act, rid
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["act"], int(match["rid"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        await handle_rivalry_answer(interaction, self.rid, self.act == "accept")
+
+
+LEDGER_HEAD = "⚔️ **Rivals**"
+
+
+def ledger_text():
+    """One pinned post on the Board listing every Rivalry. The Contest Bot reads it to work
+    out the Rival line on /log, so keep the format: one '<@a> ⚔️ <@b>' pair per line."""
+    pairs = store.all_rivalries()
+    body = "\n".join(f"<@{a}> ⚔️ <@{b}>" for a, b in pairs) or "No Rivalries yet."
+    return (f"{LEDGER_HEAD}\n{body}\n-# Start one with `/rivalry-start`, end one with "
+            f"`/rivalry-end`.")[:2000]
+
+
+async def refresh_ledger():
+    if not BOARD_CHANNEL:
+        return
+    quiet = discord.AllowedMentions.none()
+    try:
+        ch = bot.get_channel(BOARD_CHANNEL) or await bot.fetch_channel(BOARD_CHANNEL)
+        mid = store.get("rivals_ledger")
+        if mid:
+            try:
+                msg = await ch.fetch_message(int(mid))
+                await msg.edit(content=ledger_text(), allowed_mentions=quiet)
+                return
+            except discord.NotFound:
+                pass
+        msg = await ch.send(ledger_text(), allowed_mentions=quiet)
+        store.put("rivals_ledger", str(msg.id))
+        try:
+            await msg.pin()
+        except discord.HTTPException:
+            log.warning("could not pin the Rivals post: the bot needs Manage Messages")
+    except discord.HTTPException:
+        log.warning("could not update the Rivals post on the Board")
+
+
+def rivalry_view(rid):
+    view = discord.ui.View(timeout=None)
+    view.add_item(RivalryButton("accept", rid))
+    view.add_item(RivalryButton("decline", rid))
+    return view
+
+
+async def handle_rivalry_answer(interaction, rid, accept):
+    r = store.rivalry(rid)
+    if not r or r["status"] != "asked":
+        return await interaction.response.send_message(
+            "This Rivalry request is no longer open.", ephemeral=True)
+    if interaction.user.id != r["other"]:
+        return await interaction.response.send_message(
+            f"Only <@{r['other']}> can answer this.", ephemeral=True)
+    if accept:
+        store.set_rivalry(rid, "rivals", interaction.user.id)
+        text = (f"⚔️ **<@{r['asker']}> and <@{r['other']}> are now Rivals.** Finish above your "
+                f"Rival in a Contest for +1 Renown. Either of you can end it with "
+                f"`/rivalry-end`.")
+    else:
+        store.set_rivalry(rid, "declined", interaction.user.id)
+        text = f"<@{r['other']}> declined <@{r['asker']}>'s Rivalry."
+    await interaction.response.edit_message(
+        content=text, view=None, allowed_mentions=discord.AllowedMentions(users=True))
+    if accept:
+        await refresh_ledger()
+
+
+@tree.command(name="rivalry-start", description="Ask another Trainer to be your Rival",
+              guild=GUILD)
+@app_commands.describe(player="The Trainer you want as your Rival")
+async def rivalry_start(interaction: discord.Interaction, player: discord.Member):
+    me = interaction.user.id
+    if player.id == me or player.bot:
+        return await interaction.response.send_message(
+            "Pick another Trainer as your Rival.", ephemeral=True)
+    open_one = store.rivalry_between(me, player.id)
+    if open_one and open_one["status"] == "rivals":
+        return await interaction.response.send_message(
+            f"You and <@{player.id}> are already Rivals.", ephemeral=True)
+    if open_one:
+        return await interaction.response.send_message(
+            f"A Rivalry request between you and <@{player.id}> is already waiting for an "
+            f"answer.", ephemeral=True)
+    rid = store.ask_rivalry(me, player.id)
+    await interaction.response.send_message(
+        f"👉 **<@{player.id}>: <@{me}> wants you as their Rival. Accept or Decline below.**",
+        view=rivalry_view(rid), allowed_mentions=discord.AllowedMentions(users=True))
+
+
+@tree.command(name="rivalry-end", description="End a Rivalry, or withdraw a request",
+              guild=GUILD)
+@app_commands.describe(player="The Rival you are ending it with")
+async def rivalry_end(interaction: discord.Interaction, player: discord.Member):
+    me = interaction.user.id
+    r = store.rivalry_between(me, player.id)
+    if not r:
+        return await interaction.response.send_message(
+            f"You and <@{player.id}> are not Rivals.", ephemeral=True)
+    if r["status"] == "asked":
+        store.set_rivalry(r["id"], "withdrawn", me)
+        return await interaction.response.send_message(
+            f"The Rivalry request between you and <@{player.id}> is withdrawn.", ephemeral=True)
+    store.set_rivalry(r["id"], "ended", me)
+    await interaction.response.send_message(
+        f"<@{me}> has ended their Rivalry with <@{player.id}>.",
+        allowed_mentions=discord.AllowedMentions(users=True))
+    await refresh_ledger()
 
 
 # ---------- staff commands ----------
@@ -1557,7 +1690,7 @@ async def before_tick():
 
 @bot.event
 async def setup_hook():
-    bot.add_dynamic_items(PressButton, JobPressButton)
+    bot.add_dynamic_items(PressButton, JobPressButton, RivalryButton)
     if GUILD:
         await tree.sync(guild=GUILD)
     tick.start()
