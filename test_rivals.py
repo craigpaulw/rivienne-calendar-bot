@@ -25,6 +25,7 @@ def test_ask_tags_the_other_trainer_with_buttons():
     assert i.said().startswith("👉 **")
     labels = [c.item.label for c in i.response.view.children]
     assert labels == ["Accept", "Decline"], labels
+    assert "Only <@2> can answer" in i.said()
     assert s.rivals_of(CRAIG) == []
 
 
@@ -67,7 +68,8 @@ def test_several_rivals_and_either_side_ends_it():
     assert s.rivals_of(CRAIG) == [NELL, FINN]
     e = Interaction(User(NELL))
     asyncio.run(bot.rivalry_end.callback(e, player=User(CRAIG)))
-    assert "has ended their Rivalry" in e.said()
+    assert e.said().startswith("⚔️ **<@1>: <@2> has ended your Rivalry.**"), e.said()
+    assert "Final record for <@2>: 0 wins, 0 losses" in e.said()
     assert s.rivals_of(CRAIG) == [FINN] and s.rivals_of(NELL) == []
     n = Interaction(User(NELL))
     asyncio.run(bot.rivalry_end.callback(n, player=User(CRAIG)))
@@ -99,11 +101,37 @@ def test_profile_shows_rivals():
     p = Interaction(User(CRAIG))
     asyncio.run(bot.profile_cmd.callback(p, player=None))
     field = next(f for f in p.response.embed.fields if f.name == "Rivals")
-    assert field.value == "<@2>", field.value
+    assert field.value.startswith("<@2>: 0 wins, 0 losses (since "), field.value
+    start(FINN, CRAIG)
     q = Interaction(User(FINN))
     asyncio.run(bot.profile_cmd.callback(q, player=None))
     field = next(f for f in q.response.embed.fields if f.name == "Rivals")
-    assert field.value == "None"
+    assert field.value == "<@1>: waiting for them to accept", field.value
+    r = Interaction(User(NELL + 50))
+    asyncio.run(bot.profile_cmd.callback(r, player=None))
+    field = next(f for f in r.response.embed.fields if f.name == "Rivals")
+    assert field.value.startswith("None"), field.value
+
+
+class Post:
+    def __init__(self, mid, content):
+        self.id, self.content = mid, content
+
+
+def test_contest_bot_results_build_the_head_to_head_record():
+    s = setup()
+    start(CRAIG, NELL); answer(NELL, 1, True)
+    post = Post(900, "⚔️ **Rival results**: Longfall Local\n<@2> beat <@1>\n<@3> beat <@1>")
+    assert bot.take_results(post) == 1        # Finn is not Craig's Rival: not counted
+    bot.take_results(post)                    # the same post twice counts once
+    bot.take_results(Post(901, "⚔️ **Rival results**: Grudge\n<@1> beat <@2>"))
+    bot.take_results(Post(902, "⚔️ **Rival results**: Duet\n<@1> drew with <@2>"))
+    assert s.rival_record(CRAIG, NELL) == (1, 1, 1)
+    assert s.rival_record(NELL, CRAIG) == (1, 1, 1)
+    p = Interaction(User(CRAIG))
+    asyncio.run(bot.profile_cmd.callback(p, player=None))
+    field = next(f for f in p.response.embed.fields if f.name == "Rivals")
+    assert field.value.startswith("<@2>: 1 win, 1 loss, 1 draw"), field.value
 
 
 if __name__ == "__main__":
