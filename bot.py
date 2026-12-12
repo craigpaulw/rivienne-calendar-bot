@@ -1112,6 +1112,7 @@ async def profile_cmd(interaction: discord.Interaction, player: discord.Member =
         emb.add_field(name="Tells", value="\n".join(mine)[:1024], inline=False)
 
     emb.add_field(name="Rivals", value=rival_lines(who.id)[:1024], inline=False)
+    emb.add_field(name="Awards", value=award_line(who.id)[:1024], inline=False)
     stamps = store.count(who.id)
     rung = logic.rung_for(stamps, c.ladder)
     byn = ([rung[1]] if rung else []) + store.bynames(who.id)
@@ -1203,6 +1204,35 @@ def take_results(message):
             store.add_rival_result(message.id, winner, loser, draw)
             added += 1
     return added
+
+
+# The Contest Bot's awards post on the Board (Craig, 12 December): one
+# "<@id> Award name" line per winner, under this heading.
+AWARDS_HEAD = "🏅 **Awards**"
+
+
+def parse_awards(text):
+    """The Contest Bot's awards post: [(user id, award)]."""
+    out = []
+    for line in (text or "").splitlines()[1:]:
+        m = re.match(r"\s*<@!?(\d+)>\s+(.+?)\s*$", line)
+        if m:
+            out.append((int(m.group(1)), m.group(2)))
+    return out
+
+
+def take_awards(message):
+    """Count an awards post from the Contest Bot."""
+    won = parse_awards(message.content)
+    for user, award in won:
+        store.add_award(message.id, user, award)
+    return len(won)
+
+
+def award_line(user):
+    """/profile: each award with how many times it was won."""
+    won = store.award_counts(user)
+    return " · ".join(f"{a} ×{n}" for a, n in won) or "None yet"
 
 
 def ledger_text():
@@ -1716,6 +1746,12 @@ async def on_message(message: discord.Message):
             and message.channel.id == BOARD_CHANNEL
             and (message.content or "").startswith(RESULTS_HEAD)):
         take_results(message)
+        return
+    # The Contest Bot's awards, on the Board, for /profile.
+    if (message.author.bot and message.author != bot.user and BOARD_CHANNEL
+            and message.channel.id == BOARD_CHANNEL
+            and (message.content or "").startswith(AWARDS_HEAD)):
+        take_awards(message)
         return
     if message.author.bot or not message.reference or not message.reference.message_id:
         return
