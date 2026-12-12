@@ -146,7 +146,7 @@ def test_contest_bot_awards_show_on_profile():
     p = Interaction(User(CRAIG))
     asyncio.run(bot.profile_cmd.callback(p, player=None))
     field = next(f for f in p.response.embed.fields if f.name == "Awards")
-    assert field.value == "Most Cheers ×2 · Not One Boo ×1", field.value
+    assert field.value == "Most Cheers ×2\nNot One Boo", field.value
     q = Interaction(User(FINN))
     asyncio.run(bot.profile_cmd.callback(q, player=None))
     field = next(f for f in q.response.embed.fields if f.name == "Awards")

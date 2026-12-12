@@ -1230,9 +1230,10 @@ def take_awards(message):
 
 
 def award_line(user):
-    """/profile: each award with how many times it was won."""
+    """/profile: one award a line, most won first, with the count from the second win on
+    (one line each like Rivals, so a long list stays easy to read)."""
     won = store.award_counts(user)
-    return " · ".join(f"{a} ×{n}" for a, n in won) or "None yet"
+    return "\n".join(a + (f" ×{n}" if n > 1 else "") for a, n in won) or "None yet"
 
 
 def ledger_text():
