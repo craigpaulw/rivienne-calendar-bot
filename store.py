@@ -54,8 +54,8 @@ CREATE TABLE IF NOT EXISTS rival_results(
   message_id INTEGER, winner INTEGER, loser INTEGER, draw INTEGER, at TEXT,
   UNIQUE(message_id, winner, loser));
 CREATE TABLE IF NOT EXISTS keepsakes(
-  message_id INTEGER, user_id INTEGER, keepsake TEXT, judge TEXT, at TEXT,
-  UNIQUE(message_id, user_id, keepsake));
+  message_id INTEGER, user_id INTEGER, emoji TEXT, item TEXT, judge TEXT,
+  colour TEXT, at TEXT, UNIQUE(message_id, user_id, item, judge));
 CREATE TABLE IF NOT EXISTS awards(
   message_id INTEGER, user_id INTEGER, award TEXT, at TEXT,
   UNIQUE(message_id, user_id, award));
@@ -478,28 +478,36 @@ class Store:
             "SELECT award, COUNT(*) AS n FROM awards WHERE user_id=? GROUP BY award "
             "ORDER BY n DESC, award", (user,))]
 
-    def add_keepsake(self, message_id, user, keepsake, judge):
+    def add_keepsake(self, message_id, user, emoji, item, judge, colour):
         """One Keepsake from the Contest Bot's post. Counted once per post."""
         self.db.execute(
-            "INSERT OR IGNORE INTO keepsakes(message_id,user_id,keepsake,judge,at) "
-            "VALUES(?,?,?,?,?)", (message_id, user, keepsake, judge, now_iso()))
+            "INSERT OR IGNORE INTO keepsakes(message_id,user_id,emoji,item,judge,colour,at) "
+            "VALUES(?,?,?,?,?,?,?)", (message_id, user, emoji, item, judge, colour, now_iso()))
         self.db.commit()
 
-    def keepsake_counts(self, user):
-        """[(keepsake, times given)], oldest first."""
-        return [(r["keepsake"], r["n"]) for r in self.db.execute(
-            "SELECT keepsake, COUNT(*) AS n, MIN(at) AS first FROM keepsakes "
-            "WHERE user_id=? GROUP BY keepsake ORDER BY first, keepsake", (user,))]
+    def keepsakes_of(self, user):
+        """[(emoji, item, judge, [(colour, times)])], one per Keepsake, oldest
+        first; colours in the order first won."""
+        rows = self.db.execute(
+            "SELECT emoji, item, judge, colour FROM keepsakes WHERE user_id=? "
+            "ORDER BY at, rowid", (user,)).fetchall()
+        out = {}
+        for r in rows:
+            key = (r["item"], r["judge"])
+            if key not in out:
+                out[key] = [r["emoji"], r["item"], r["judge"], {}]
+            out[key][3][r["colour"]] = out[key][3].get(r["colour"], 0) + 1
+        return [(e, i, j, list(c.items())) for e, i, j, c in out.values()]
 
     def keepsake_judges(self):
         return [r["judge"] for r in self.db.execute(
             "SELECT DISTINCT judge FROM keepsakes ORDER BY judge")]
 
-    def keepsakes_from(self, judge):
-        """[(user, keepsake, times)] for one Judge, most first."""
-        return [(r["user_id"], r["keepsake"], r["n"]) for r in self.db.execute(
-            "SELECT user_id, keepsake, COUNT(*) AS n FROM keepsakes WHERE judge=? "
-            "GROUP BY user_id, keepsake ORDER BY n DESC, user_id", (judge,))]
+    def keepsake_holders(self, judge):
+        """[user ids] holding a Keepsake from this Judge, most first."""
+        return [r["user_id"] for r in self.db.execute(
+            "SELECT user_id, COUNT(*) AS n FROM keepsakes WHERE judge=? "
+            "GROUP BY user_id ORDER BY n DESC, user_id", (judge,))]
 
     # Fixer debts, posted to the Board
     def add_debt(self, fixer, debtor, helped):

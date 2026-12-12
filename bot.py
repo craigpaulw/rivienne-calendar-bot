@@ -1265,34 +1265,37 @@ def award_line(user):
 
 # The Contest Bot's Keepsakes post on the Board (Craig, 12 December): the trinket a
 # Judge gives whoever wins its Judge's Choice. Flavour only, never traded or given
-# away. One "<@id> a lilac wildflower that never wilts from Phantump" line each.
-KEEPSAKES_HEAD = "🎀 **Keepsakes**"
+# away. One "<@id> 🌼 wildflower that never wilts, from Phantump: lilac" line each.
+KEEPSAKES_HEAD = "🎁 **Keepsakes**"
 
 
 def parse_keepsakes(text):
-    """The Contest Bot's Keepsakes post: [(user id, keepsake, judge)]."""
+    """The Contest Bot's Keepsakes post: [(user id, emoji, item, judge, colour)]."""
     out = []
     for line in (text or "").splitlines()[1:]:
-        m = re.match(r"\s*<@!?(\d+)>\s+(.+?)\s*$", line)
+        m = re.match(r"\s*<@!?(\d+)>\s+(\S+)\s+(.+), from (.+?):\s*(.+?)\s*$", line)
         if m:
-            judge = m.group(2).rsplit(" from ", 1)
-            out.append((int(m.group(1)), m.group(2),
-                        judge[1].strip() if len(judge) == 2 else ""))
+            out.append((int(m.group(1)), m.group(2), m.group(3).strip(),
+                        m.group(4).strip(), m.group(5)))
     return out
 
 
 def take_keepsakes(message):
     got = parse_keepsakes(message.content)
-    for user, keepsake, judge in got:
-        store.add_keepsake(message.id, user, keepsake, judge)
+    for user, emoji, item, judge, colour in got:
+        store.add_keepsake(message.id, user, emoji, item, judge, colour)
     return len(got)
 
 
+def keepsake_text(emoji, item, judge, colours):
+    """'🌼 Wildflower that never wilts, from Phantump: crimson ×1, lilac ×2'."""
+    shades = ", ".join(f"{c} ×{n}" for c, n in colours)
+    return f"{emoji} {item[:1].upper()}{item[1:]}, from {judge}: {shades}"
+
+
 def keepsake_line(user):
-    """/profile: one Keepsake a line, with the count from the second on."""
-    got = store.keepsake_counts(user)
-    return "\n".join(k[:1].upper() + k[1:] + (f" ×{n}" if n > 1 else "")
-                     for k, n in got) or "None yet"
+    """/profile: one line a Keepsake, its colours and counts on the line."""
+    return "\n".join(keepsake_text(*k) for k in store.keepsakes_of(user)) or "None yet"
 
 
 def ledger_text():
@@ -1431,11 +1434,12 @@ async def judge_autocomplete(interaction: discord.Interaction, current: str):
 
 
 def keepsakes_text(judge):
-    rows = store.keepsakes_from(judge)
-    if not rows:
+    holders = store.keepsake_holders(judge)
+    if not holders:
         return f"Nobody holds a Keepsake from {judge} yet."
-    body = "\n".join(f"<@{u}> {k}" + (f" ×{n}" if n > 1 else "") for u, k, n in rows)
-    return f"🎀 **Keepsakes from {judge}**\n{body}"[:2000]
+    lines = [f"<@{u}> " + keepsake_text(*k) for u in holders
+             for k in store.keepsakes_of(u) if k[2] == judge]
+    return (f"🎁 **Keepsakes from {judge}**\n" + "\n".join(lines))[:2000]
 
 
 @tree.command(name="keepsakes", description="Staff: who holds a Judge's Keepsakes", guild=GUILD)
