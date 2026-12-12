@@ -152,6 +152,31 @@ def test_contest_bot_awards_show_on_profile():
     field = next(f for f in q.response.embed.fields if f.name == "Awards")
     assert field.value == "None yet", field.value
 
+
+def test_keepsakes_show_on_profile_and_staff_look_up():
+    s = setup()
+    post = Post(960, "🎀 **Keepsakes**: Longfall Local\n"
+                     "<@1> a lilac wildflower that never wilts from Phantump\n"
+                     "<@2> a gold woven tassel braided from its own hair from Hatterene")
+    assert bot.take_keepsakes(post) == 2
+    bot.take_keepsakes(post)                  # the same post twice counts once
+    bot.take_keepsakes(Post(961, "🎀 **Keepsakes**: Longfall Open\n"
+                                 "<@1> a lilac wildflower that never wilts from Phantump"))
+    p = Interaction(User(CRAIG))
+    asyncio.run(bot.profile_cmd.callback(p, player=None))
+    field = next(f for f in p.response.embed.fields if f.name == "Keepsakes")
+    assert field.value == "A lilac wildflower that never wilts from Phantump ×2", field.value
+    q = Interaction(User(FINN))
+    asyncio.run(bot.profile_cmd.callback(q, player=None))
+    field = next(f for f in q.response.embed.fields if f.name == "Keepsakes")
+    assert field.value == "None yet", field.value
+    assert s.keepsake_judges() == ["Hatterene", "Phantump"]
+    text = bot.keepsakes_text("Phantump")
+    assert text.splitlines() == ["🎀 **Keepsakes from Phantump**",
+                                 "<@1> a lilac wildflower that never wilts from Phantump ×2"], text
+    assert "Nobody holds" in bot.keepsakes_text("Heracross")
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):

@@ -53,6 +53,9 @@ CREATE TABLE IF NOT EXISTS rivalries(
 CREATE TABLE IF NOT EXISTS rival_results(
   message_id INTEGER, winner INTEGER, loser INTEGER, draw INTEGER, at TEXT,
   UNIQUE(message_id, winner, loser));
+CREATE TABLE IF NOT EXISTS keepsakes(
+  message_id INTEGER, user_id INTEGER, keepsake TEXT, judge TEXT, at TEXT,
+  UNIQUE(message_id, user_id, keepsake));
 CREATE TABLE IF NOT EXISTS awards(
   message_id INTEGER, user_id INTEGER, award TEXT, at TEXT,
   UNIQUE(message_id, user_id, award));
@@ -474,6 +477,29 @@ class Store:
         return [(r["award"], r["n"]) for r in self.db.execute(
             "SELECT award, COUNT(*) AS n FROM awards WHERE user_id=? GROUP BY award "
             "ORDER BY n DESC, award", (user,))]
+
+    def add_keepsake(self, message_id, user, keepsake, judge):
+        """One Keepsake from the Contest Bot's post. Counted once per post."""
+        self.db.execute(
+            "INSERT OR IGNORE INTO keepsakes(message_id,user_id,keepsake,judge,at) "
+            "VALUES(?,?,?,?,?)", (message_id, user, keepsake, judge, now_iso()))
+        self.db.commit()
+
+    def keepsake_counts(self, user):
+        """[(keepsake, times given)], oldest first."""
+        return [(r["keepsake"], r["n"]) for r in self.db.execute(
+            "SELECT keepsake, COUNT(*) AS n, MIN(at) AS first FROM keepsakes "
+            "WHERE user_id=? GROUP BY keepsake ORDER BY first, keepsake", (user,))]
+
+    def keepsake_judges(self):
+        return [r["judge"] for r in self.db.execute(
+            "SELECT DISTINCT judge FROM keepsakes ORDER BY judge")]
+
+    def keepsakes_from(self, judge):
+        """[(user, keepsake, times)] for one Judge, most first."""
+        return [(r["user_id"], r["keepsake"], r["n"]) for r in self.db.execute(
+            "SELECT user_id, keepsake, COUNT(*) AS n FROM keepsakes WHERE judge=? "
+            "GROUP BY user_id, keepsake ORDER BY n DESC, user_id", (judge,))]
 
     # Fixer debts, posted to the Board
     def add_debt(self, fixer, debtor, helped):

@@ -1137,6 +1137,7 @@ async def profile_cmd(interaction: discord.Interaction, player: discord.Member =
 
     emb.add_field(name="Rivals", value=rival_lines(who.id)[:1024], inline=False)
     emb.add_field(name="Awards", value=award_line(who.id)[:1024], inline=False)
+    emb.add_field(name="Keepsakes", value=keepsake_line(who.id)[:1024], inline=False)
     stamps = store.count(who.id)
     rung = logic.rung_for(stamps, c.ladder)
     byn = ([rung[1]] if rung else []) + store.bynames(who.id)
@@ -1260,6 +1261,38 @@ def award_line(user):
     (one line each like Rivals, so a long list stays easy to read)."""
     won = store.award_counts(user)
     return "\n".join(a + (f" ×{n}" if n > 1 else "") for a, n in won) or "None yet"
+
+
+# The Contest Bot's Keepsakes post on the Board (Craig, 12 December): the trinket a
+# Judge gives whoever wins its Judge's Choice. Flavour only, never traded or given
+# away. One "<@id> a lilac wildflower that never wilts from Phantump" line each.
+KEEPSAKES_HEAD = "🎀 **Keepsakes**"
+
+
+def parse_keepsakes(text):
+    """The Contest Bot's Keepsakes post: [(user id, keepsake, judge)]."""
+    out = []
+    for line in (text or "").splitlines()[1:]:
+        m = re.match(r"\s*<@!?(\d+)>\s+(.+?)\s*$", line)
+        if m:
+            judge = m.group(2).rsplit(" from ", 1)
+            out.append((int(m.group(1)), m.group(2),
+                        judge[1].strip() if len(judge) == 2 else ""))
+    return out
+
+
+def take_keepsakes(message):
+    got = parse_keepsakes(message.content)
+    for user, keepsake, judge in got:
+        store.add_keepsake(message.id, user, keepsake, judge)
+    return len(got)
+
+
+def keepsake_line(user):
+    """/profile: one Keepsake a line, with the count from the second on."""
+    got = store.keepsake_counts(user)
+    return "\n".join(k[:1].upper() + k[1:] + (f" ×{n}" if n > 1 else "")
+                     for k, n in got) or "None yet"
 
 
 def ledger_text():
@@ -1390,6 +1423,30 @@ async def award_cmd(interaction: discord.Interaction, players: str, reason: str)
     if CALENDAR_CHANNEL:
         await say(CALENDAR_CHANNEL, content=f"A Stamp for {' '.join(f'<@{u}>' for u in ids)}: {reason}")
     await interaction.followup.send(f"Stamp given to {len(ids)} player(s).", ephemeral=True)
+
+
+async def judge_autocomplete(interaction: discord.Interaction, current: str):
+    return [app_commands.Choice(name=j, value=j) for j in store.keepsake_judges()
+            if current.lower() in j.lower()][:25]
+
+
+def keepsakes_text(judge):
+    rows = store.keepsakes_from(judge)
+    if not rows:
+        return f"Nobody holds a Keepsake from {judge} yet."
+    body = "\n".join(f"<@{u}> {k}" + (f" ×{n}" if n > 1 else "") for u, k, n in rows)
+    return f"🎀 **Keepsakes from {judge}**\n{body}"[:2000]
+
+
+@tree.command(name="keepsakes", description="Staff: who holds a Judge's Keepsakes", guild=GUILD)
+@app_commands.describe(judge="The Judge")
+@app_commands.autocomplete(judge=judge_autocomplete)
+async def keepsakes_cmd(interaction: discord.Interaction, judge: str):
+    if not staff_only(interaction):
+        return await interaction.response.send_message("Staff only.", ephemeral=True)
+    await interaction.response.send_message(
+        keepsakes_text(judge), ephemeral=True,
+        allowed_mentions=discord.AllowedMentions.none())
 
 
 @tree.command(name="occasion", description="Staff: open a Stamp Event for a major scene", guild=GUILD)
@@ -1779,6 +1836,12 @@ async def on_message(message: discord.Message):
             and message.channel.id == BOARD_CHANNEL
             and (message.content or "").startswith(AWARDS_HEAD)):
         take_awards(message)
+        return
+    # The Contest Bot's Keepsakes, on the Board, for /profile.
+    if (message.author.bot and message.author != bot.user and BOARD_CHANNEL
+            and message.channel.id == BOARD_CHANNEL
+            and (message.content or "").startswith(KEEPSAKES_HEAD)):
+        take_keepsakes(message)
         return
     if message.author.bot or not message.reference or not message.reference.message_id:
         return
