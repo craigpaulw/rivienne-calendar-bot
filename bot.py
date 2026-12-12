@@ -1137,6 +1137,7 @@ async def profile_cmd(interaction: discord.Interaction, player: discord.Member =
 
     emb.add_field(name="Rivals", value=rival_lines(who.id)[:1024], inline=False)
     emb.add_field(name="Awards", value=award_line(who.id)[:1024], inline=False)
+    emb.add_field(name="Keepsakes", value=keepsake_line(who.id)[:1024], inline=False)
     stamps = store.count(who.id)
     rung = logic.rung_for(stamps, c.ladder)
     byn = ([rung[1]] if rung else []) + store.bynames(who.id)
@@ -1260,6 +1261,41 @@ def award_line(user):
     (one line each like Rivals, so a long list stays easy to read)."""
     won = store.award_counts(user)
     return "\n".join(a + (f" ×{n}" if n > 1 else "") for a, n in won) or "None yet"
+
+
+# The Contest Bot's Keepsakes post on the Board (Craig, 12 December): the trinket a
+# Judge gives whoever wins its Judge's Choice. Flavour only, never traded or given
+# away. One "<@id> 🌼 wildflower that never wilts, from Phantump: lilac" line each.
+KEEPSAKES_HEAD = "🎁 **Keepsakes**"
+
+
+def parse_keepsakes(text):
+    """The Contest Bot's Keepsakes post: [(user id, emoji, item, judge, colour)]."""
+    out = []
+    for line in (text or "").splitlines()[1:]:
+        m = re.match(r"\s*<@!?(\d+)>\s+(\S+)\s+(.+), from (.+?):\s*(.+?)\s*$", line)
+        if m:
+            out.append((int(m.group(1)), m.group(2), m.group(3).strip(),
+                        m.group(4).strip(), m.group(5)))
+    return out
+
+
+def take_keepsakes(message):
+    got = parse_keepsakes(message.content)
+    for user, emoji, item, judge, colour in got:
+        store.add_keepsake(message.id, user, emoji, item, judge, colour)
+    return len(got)
+
+
+def keepsake_text(emoji, item, judge, colours):
+    """'🌼 Wildflower that never wilts, from Phantump: crimson ×1, lilac ×2'."""
+    shades = ", ".join(f"{c} ×{n}" for c, n in colours)
+    return f"{emoji} {item[:1].upper()}{item[1:]}, from {judge}: {shades}"
+
+
+def keepsake_line(user):
+    """/profile: one line a Keepsake, its colours and counts on the line."""
+    return "\n".join(keepsake_text(*k) for k in store.keepsakes_of(user)) or "None yet"
 
 
 def ledger_text():
@@ -1390,6 +1426,31 @@ async def award_cmd(interaction: discord.Interaction, players: str, reason: str)
     if CALENDAR_CHANNEL:
         await say(CALENDAR_CHANNEL, content=f"A Stamp for {' '.join(f'<@{u}>' for u in ids)}: {reason}")
     await interaction.followup.send(f"Stamp given to {len(ids)} player(s).", ephemeral=True)
+
+
+async def judge_autocomplete(interaction: discord.Interaction, current: str):
+    return [app_commands.Choice(name=j, value=j) for j in store.keepsake_judges()
+            if current.lower() in j.lower()][:25]
+
+
+def keepsakes_text(judge):
+    holders = store.keepsake_holders(judge)
+    if not holders:
+        return f"Nobody holds a Keepsake from {judge} yet."
+    lines = [f"<@{u}> " + keepsake_text(*k) for u in holders
+             for k in store.keepsakes_of(u) if k[2] == judge]
+    return (f"🎁 **Keepsakes from {judge}**\n" + "\n".join(lines))[:2000]
+
+
+@tree.command(name="keepsakes", description="Staff: who holds a Judge's Keepsakes", guild=GUILD)
+@app_commands.describe(judge="The Judge")
+@app_commands.autocomplete(judge=judge_autocomplete)
+async def keepsakes_cmd(interaction: discord.Interaction, judge: str):
+    if not staff_only(interaction):
+        return await interaction.response.send_message("Staff only.", ephemeral=True)
+    await interaction.response.send_message(
+        keepsakes_text(judge), ephemeral=True,
+        allowed_mentions=discord.AllowedMentions.none())
 
 
 @tree.command(name="occasion", description="Staff: open a Stamp Event for a major scene", guild=GUILD)
@@ -1779,6 +1840,12 @@ async def on_message(message: discord.Message):
             and message.channel.id == BOARD_CHANNEL
             and (message.content or "").startswith(AWARDS_HEAD)):
         take_awards(message)
+        return
+    # The Contest Bot's Keepsakes, on the Board, for /profile.
+    if (message.author.bot and message.author != bot.user and BOARD_CHANNEL
+            and message.channel.id == BOARD_CHANNEL
+            and (message.content or "").startswith(KEEPSAKES_HEAD)):
+        take_keepsakes(message)
         return
     if message.author.bot or not message.reference or not message.reference.message_id:
         return

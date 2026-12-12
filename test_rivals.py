@@ -152,6 +152,36 @@ def test_contest_bot_awards_show_on_profile():
     field = next(f for f in q.response.embed.fields if f.name == "Awards")
     assert field.value == "None yet", field.value
 
+
+def test_keepsakes_show_on_profile_and_staff_look_up():
+    s = setup()
+    post = Post(960, "🎁 **Keepsakes**: Longfall Local\n"
+                     "<@1> 🌼 wildflower that never wilts, from Phantump: crimson\n"
+                     "<@2> 🪢 woven tassel braided from its own hair, from Hatterene: gold")
+    assert bot.take_keepsakes(post) == 2
+    bot.take_keepsakes(post)                  # the same post twice counts once
+    bot.take_keepsakes(Post(961, "🎁 **Keepsakes**: Longfall Open\n"
+                                 "<@1> 🌼 wildflower that never wilts, from Phantump: lilac"))
+    bot.take_keepsakes(Post(962, "🎁 **Keepsakes**: Longfall Cup\n"
+                                 "<@1> 🌼 wildflower that never wilts, from Phantump: lilac\n"
+                                 "<@1> 📿 amber bead with a drop of forest sap inside, from Heracross: jade"))
+    p = Interaction(User(CRAIG))
+    asyncio.run(bot.profile_cmd.callback(p, player=None))
+    field = next(f for f in p.response.embed.fields if f.name == "Keepsakes")
+    assert field.value.splitlines() == [
+        "🌼 Wildflower that never wilts, from Phantump: crimson ×1, lilac ×2",
+        "📿 Amber bead with a drop of forest sap inside, from Heracross: jade ×1"], field.value
+    q = Interaction(User(FINN))
+    asyncio.run(bot.profile_cmd.callback(q, player=None))
+    field = next(f for f in q.response.embed.fields if f.name == "Keepsakes")
+    assert field.value == "None yet", field.value
+    assert s.keepsake_judges() == ["Hatterene", "Heracross", "Phantump"]
+    text = bot.keepsakes_text("Phantump")
+    assert text.splitlines() == ["🎁 **Keepsakes from Phantump**",
+        "<@1> 🌼 Wildflower that never wilts, from Phantump: crimson ×1, lilac ×2"], text
+    assert "Nobody holds" in bot.keepsakes_text("Xatu")
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):
