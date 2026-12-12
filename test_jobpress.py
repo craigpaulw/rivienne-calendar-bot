@@ -832,9 +832,9 @@ def test_profile_uses_the_roster_name_and_class():
     e = run_profile(User(CRAIG)).response.embed
     f = {x.name: x.value for x in e.fields}
     assert e.title == "Nell Sedgley"
-    assert f["Class"] == "Student - Technician"
+    assert f["Class"] == "Student", f["Class"]
     assert f["Class level"] == "1"
-    assert f["Job"] == "Writer - Scribbler (Arts)"
+    assert f["Jobs"].startswith("Writer - Scribbler (now): 0 scenes"), f["Jobs"]
 
 
 def test_profile_without_a_roster_entry_still_works():
@@ -845,7 +845,7 @@ def test_profile_without_a_roster_entry_still_works():
     assert e.title == "user1"         # falls back to the Discord name
     assert e.footer.text and "Discord ID" in e.footer.text
     f = {x.name: x.value for x in e.fields}
-    assert f["Job"] == "Builder - Hand (Stage)"
+    assert f["Jobs"].startswith("Builder - Hand (now): 0 scenes"), f["Jobs"]
 
 
 def test_profile_shows_a_wardens_shrine_and_tells():
@@ -856,7 +856,7 @@ def test_profile_shows_a_wardens_shrine_and_tells():
     sel._values = ["S2"]
     asyncio.run(sel.callback(Interaction(User(CRAIG))))
     f = {x.name: x.value for x in run_profile(User(CRAIG)).response.embed.fields}
-    assert f["Job"] == "Shrinewarden - Tender of the Sea Shrine (Spirit)"
+    assert f["Jobs"].startswith("Shrinewarden - Tender of the Sea Shrine (now): 8 scenes, 24 more to "), f["Jobs"]
     assert "tide is turning" in f["Tells"]
 
 
@@ -878,7 +878,7 @@ def test_profile_of_another_player():
     run_job(User(NELL), job="Nurse")
     e = run_profile(User(CRAIG), target=User(NELL)).response.embed
     f = {x.name: x.value for x in e.fields}
-    assert f["Job"] == "Nurse - Aide (Hearth)"
+    assert f["Jobs"].startswith("Nurse - Aide (now): 0 scenes, 8 more to "), f["Jobs"]
 
 
 def test_profile_is_public():
@@ -946,8 +946,9 @@ def test_tells_and_master_survive_a_job_switch_but_the_remit_does_not():
     assert "Nurse" in i.response.embed.title
     f = fields(run_profile(User(CRAIG)).response.embed)
     assert "fill in behind them" in f["Tells"]                  # the Writer tell is kept
-    assert f["Master of"] == "Writer (Biographer)"
-    assert f["Job"].startswith("Nurse - Aide")
+    jobs = f["Jobs"].splitlines()
+    assert jobs[0].startswith("Nurse - Aide (now)"), jobs
+    assert "Writer - Biographer: 32 scenes, Master" in jobs, jobs
 
 
 def test_the_card_shows_the_group():
@@ -1149,6 +1150,28 @@ def test_a_refused_debt_is_marked_defaulted_and_a_handed_on_one_moves():
 
 async def _none():
     return None
+
+
+def test_profile_class_commitment_path_and_every_job():
+    for text, want in (("Typecast - L1 - Type: Ice (Winter's Breath)", "Ice"),
+                       ("Homegrown - L1 - Region: Greenland", "Greenland"),
+                       ("Courtier - L1 - Reputation: Beauty", "Beauty"), ("", "")):
+        assert roster.Trainer(commitment=text).committed == want, text
+    ice = roster.Trainer(sheet_id="abc", name="Nell Sedgley", cls="Typecast",
+                         archetype="Devotee", level="3", discord_id=CRAIG,
+                         commitment="Typecast - L1 - Type: Ice (Winter's Breath)",
+                         path="Innate")
+    s = setup(trainers=[ice])
+    job_at(s, "Writer", 10)
+    run_job(User(CRAIG), job="Nurse")
+    f = fields(run_profile(User(CRAIG)).response.embed)
+    assert f["Class"] == "Typecast (Ice)", f["Class"]
+    assert f["Path"] == "Innate"
+    jobs = f["Jobs"].splitlines()
+    assert jobs[0].startswith("Nurse - Aide (now): 0 scenes"), jobs
+    assert jobs[1].startswith("Writer - ") and ": 10 scenes, 22 more to " in jobs[1], jobs
+    assert f["Calendar Stamps"].startswith("0"), f["Calendar Stamps"]
+    assert "Stamps" not in f
 
 
 if __name__ == "__main__":

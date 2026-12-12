@@ -53,6 +53,9 @@ CREATE TABLE IF NOT EXISTS rivalries(
 CREATE TABLE IF NOT EXISTS rival_results(
   message_id INTEGER, winner INTEGER, loser INTEGER, draw INTEGER, at TEXT,
   UNIQUE(message_id, winner, loser));
+CREATE TABLE IF NOT EXISTS awards(
+  message_id INTEGER, user_id INTEGER, award TEXT, at TEXT,
+  UNIQUE(message_id, user_id, award));
 CREATE TABLE IF NOT EXISTS debts(
   id INTEGER PRIMARY KEY, fixer INTEGER, debtor INTEGER, helped TEXT, status TEXT,
   handed_to INTEGER, channel_id INTEGER, message_id INTEGER, created_at TEXT, closed_at TEXT);
@@ -458,6 +461,19 @@ class Store:
             else:
                 losses += 1
         return wins, losses, draws
+
+    def add_award(self, message_id, user, award):
+        """One award from the Contest Bot's post. Counted once per post."""
+        self.db.execute(
+            "INSERT OR IGNORE INTO awards(message_id,user_id,award,at) VALUES(?,?,?,?)",
+            (message_id, user, award, now_iso()))
+        self.db.commit()
+
+    def award_counts(self, user):
+        """[(award, times won)], most won first."""
+        return [(r["award"], r["n"]) for r in self.db.execute(
+            "SELECT award, COUNT(*) AS n FROM awards WHERE user_id=? GROUP BY award "
+            "ORDER BY n DESC, award", (user,))]
 
     # Fixer debts, posted to the Board
     def add_debt(self, fixer, debtor, helped):

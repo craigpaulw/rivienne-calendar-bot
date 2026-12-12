@@ -134,6 +134,24 @@ def test_contest_bot_results_build_the_head_to_head_record():
     assert field.value.startswith("<@2>: 1 win, 1 loss, 1 draw"), field.value
 
 
+
+def test_contest_bot_awards_show_on_profile():
+    s = setup()
+    post = Post(950, "🏅 **Awards**: Longfall Local\n<@1> Most Cheers\n<@1> Not One Boo\n"
+                     "<@2> Not One Boo")
+    assert bot.take_awards(post) == 3
+    bot.take_awards(post)                     # the same post twice counts once
+    bot.take_awards(Post(951, "🏅 **Awards**: Grudge\n<@1> Most Cheers"))
+    assert s.award_counts(CRAIG) == [("Most Cheers", 2), ("Not One Boo", 1)]
+    p = Interaction(User(CRAIG))
+    asyncio.run(bot.profile_cmd.callback(p, player=None))
+    field = next(f for f in p.response.embed.fields if f.name == "Awards")
+    assert field.value == "Most Cheers ×2\nNot One Boo", field.value
+    q = Interaction(User(FINN))
+    asyncio.run(bot.profile_cmd.callback(q, player=None))
+    field = next(f for f in q.response.embed.fields if f.name == "Awards")
+    assert field.value == "None yet", field.value
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):

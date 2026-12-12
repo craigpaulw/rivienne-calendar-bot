@@ -23,6 +23,14 @@ class Trainer:
     level: str = ""
     discord_id: int = 0
     commitment: str = ""
+    path: str = ""
+
+    @property
+    def committed(self) -> str:
+        """What the class committed to, from 'Typecast - L1 - Type: Ice (Winter's Breath)':
+        'Ice'. The last 'Label: value' part, without anything in brackets."""
+        parts = re.findall(r":\s*([^:\-(]+)", self.commitment or "")
+        return parts[-1].strip() if parts else ""
 
     @property
     def region(self) -> str:
@@ -61,6 +69,7 @@ def parse(rows):
             level=_cell(r, idx.get("class level", 4)),
             discord_id=int(found[0]) if found else 0,
             commitment=_cell(r, idx.get("commitment", -1)),
+            path=_cell(r, idx.get("path", -1)),
         ))
     return out
 

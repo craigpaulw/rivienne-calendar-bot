@@ -445,6 +445,48 @@ def masters_held(c, user_id, data):
     return out
 
 
+def job_line(c, user_id, j, scenes, row=None, shrine="", now=False):
+    """One Job on /profile: 'Researcher - Assistant (now): 5 scenes, 3 more to Fellow'."""
+    th = job_thresholds(c, user_id, j, row, shrine or None)
+    rank = logic.job_rank(scenes, th)
+    title = j.title(rank) + (f" of the {shrine} Shrine" if shrine else "")
+    nxt = logic.job_next(scenes, th)
+    done = f"{scenes} scene{'' if scenes == 1 else 's'}"
+    left = f", {nxt[0]} more to {j.title(nxt[1])}" if nxt else ", Master"
+    return f"{j.name} - {title}" + (" (now)" if now else "") + f": {done}{left}"
+
+
+def job_lines(c, user_id, data, row=None):
+    """/profile: every Job with witnessed scenes, plus the one held now. Jobs add up over a
+    lifetime (Craig, 12 December), so each shows its rank and what the next one needs."""
+    if not data:
+        return rowget(row, "job") or "None yet. Pick one with `/job`."
+    held = rowget(row, "job") if row else ""
+    lines, seen = [], set()
+    jobs = [(r["job"], r["scenes"]) for r in store.job_history(user_id)]
+    if held and held not in {n for n, _s in jobs}:
+        jobs.append((held, 0))
+    jobs.sort(key=lambda js: (js[0] != held, js[0]))
+    for name, scenes in jobs:
+        j = data.job(name)
+        if not j or name in seen:
+            continue
+        seen.add(name)
+        if is_warden(j):
+            hist = store.shrine_history(user_id, j.name)
+            mine = rowget(row, "shrine") if name == held else ""
+            shrines = sorted(hist, key=lambda s: (s != mine, s)) or ([mine] if mine else [])
+            for s in shrines:
+                lines.append(job_line(c, user_id, j, hist.get(s, 0), row, s,
+                                      now=(name == held and s == mine)))
+            if not shrines:
+                lines.append(f"{j.name} (now): no shrine yet")
+            continue
+        lines.append(job_line(c, user_id, j, scenes, row if name == held else None,
+                              now=(name == held)))
+    return "\n".join(lines) or "None yet. Pick one with `/job`."
+
+
 def job_embed(member, j, row, c, data=None):
     """The /job card. row is the job_choice row, or None."""
     biome, shrine = rowget(row, "biome"), rowget(row, "shrine")
@@ -1080,43 +1122,28 @@ async def profile_cmd(interaction: discord.Interaction, player: discord.Member =
 
     emb = discord.Embed(title=(t.name if (t and t.name) else who.display_name), colour=0x7B3FE4)
     if t and t.cls:
-        emb.add_field(name="Class", value=" - ".join(x for x in (t.cls, t.archetype) if x))
+        # "Typecast (Ice)", "Homegrown (Greenland)": the class and what it committed to.
+        emb.add_field(name="Class", value=t.cls + (f" ({t.committed})" if t.committed else ""))
     if t and t.level:
         emb.add_field(name="Class level", value=t.level)
+    if t and t.path:
+        emb.add_field(name="Path", value=t.path)
 
     row = store.job_choice(who.id)
-    j = data.job(rowget(row, "job")) if (data and row) else None
-    if j:
-        shrine = rowget(row, "shrine") if is_warden(j) else ""
-        scenes, rank = job_status(c, who.id, j, row)
-        held = j.title(rank) + (f" of the {shrine} Shrine" if shrine else "")
-        group = logic.job_group(j.name)
-        emb.add_field(name="Job", value=f"{j.name} - {held}" + (f" ({group})" if group else ""),
-                      inline=False)
-        if is_warden(j):
-            hist = store.shrine_history(who.id, j.name)
-            others = [s for s in logic.SHRINES if s != shrine and hist.get(s)]
-            if others:
-                emb.add_field(name="Other shrines", value=", ".join(
-                    f"{s}: {j.title(job_rank_for(c, who.id, j, hist[s], row, s))}"
-                    for s in others), inline=False)
-    elif row:
-        emb.add_field(name="Job", value=rowget(row, "job"), inline=False)
-    # Tells and Master titles are for good, whatever Job is held now.
-    masters = [m for m in masters_held(c, who.id, data) if not (j and m.name == j.name)]
-    if masters:
-        emb.add_field(name="Master of", value=", ".join(f"{m.name} ({m.master})" for m in masters),
-                      inline=False)
+    emb.add_field(name="Jobs", value=job_lines(c, who.id, data, row)[:1024], inline=False)
     mine = tell_lines(who.id, data)
     if mine:
         emb.add_field(name="Tells", value="\n".join(mine)[:1024], inline=False)
 
     emb.add_field(name="Rivals", value=rival_lines(who.id)[:1024], inline=False)
+    emb.add_field(name="Awards", value=award_line(who.id)[:1024], inline=False)
     stamps = store.count(who.id)
     rung = logic.rung_for(stamps, c.ladder)
     byn = ([rung[1]] if rung else []) + store.bynames(who.id)
     emb.add_field(name="Bynames", value=", ".join(byn) if byn else "None yet", inline=False)
-    emb.add_field(name="Stamps", value=str(stamps))
+    nxt = logic.next_rung(stamps, c.ladder)
+    emb.add_field(name="Calendar Stamps",
+                  value=str(stamps) + (f" (next Byname at {nxt[0]})" if nxt else ""))
     if not t:
         emb.set_footer(text="Trainer details come from the roster, which has no Discord ID for "
                             "this account yet.")
@@ -1203,6 +1230,36 @@ def take_results(message):
             store.add_rival_result(message.id, winner, loser, draw)
             added += 1
     return added
+
+
+# The Contest Bot's awards post on the Board (Craig, 12 December): one
+# "<@id> Award name" line per winner, under this heading.
+AWARDS_HEAD = "🏅 **Awards**"
+
+
+def parse_awards(text):
+    """The Contest Bot's awards post: [(user id, award)]."""
+    out = []
+    for line in (text or "").splitlines()[1:]:
+        m = re.match(r"\s*<@!?(\d+)>\s+(.+?)\s*$", line)
+        if m:
+            out.append((int(m.group(1)), m.group(2)))
+    return out
+
+
+def take_awards(message):
+    """Count an awards post from the Contest Bot."""
+    won = parse_awards(message.content)
+    for user, award in won:
+        store.add_award(message.id, user, award)
+    return len(won)
+
+
+def award_line(user):
+    """/profile: one award a line, most won first, with the count from the second win on
+    (one line each like Rivals, so a long list stays easy to read)."""
+    won = store.award_counts(user)
+    return "\n".join(a + (f" ×{n}" if n > 1 else "") for a, n in won) or "None yet"
 
 
 def ledger_text():
@@ -1716,6 +1773,12 @@ async def on_message(message: discord.Message):
             and message.channel.id == BOARD_CHANNEL
             and (message.content or "").startswith(RESULTS_HEAD)):
         take_results(message)
+        return
+    # The Contest Bot's awards, on the Board, for /profile.
+    if (message.author.bot and message.author != bot.user and BOARD_CHANNEL
+            and message.channel.id == BOARD_CHANNEL
+            and (message.content or "").startswith(AWARDS_HEAD)):
+        take_awards(message)
         return
     if message.author.bot or not message.reference or not message.reference.message_id:
         return
