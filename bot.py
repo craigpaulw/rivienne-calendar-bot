@@ -31,7 +31,8 @@ GUILD_ID = env_int("GUILD_ID")
 CALENDAR_CHANNEL = env_int("CALENDAR_CHANNEL_ID")
 CHRONICLE_CHANNEL = env_int("CHRONICLE_CHANNEL_ID")
 SCENES_CHANNEL = env_int("SCENES_CHANNEL_ID")
-BOARD_CHANNEL = env_int("BOARD_CHANNEL_ID")
+# The Board (Craig, 13 December: there is only one). BOARD_CHANNEL_ID overrides it.
+BOARD_CHANNEL = env_int("BOARD_CHANNEL_ID") or 1580094008510783508
 STAFF_ROLE = env_int("STAFF_ROLE_ID")
 GUILD = discord.Object(id=GUILD_ID) if GUILD_ID else None
 
