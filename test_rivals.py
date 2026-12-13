@@ -3,6 +3,8 @@
 import asyncio
 
 import bot
+
+bot.BOARD_CHANNEL = None      # no Board in these tests unless one sets it
 from test_jobpress import CRAIG, NELL, FINN, Interaction, User, setup
 
 
