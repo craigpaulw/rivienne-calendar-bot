@@ -1874,6 +1874,16 @@ async def setup_hook():
     tick.start()
 
 
+NOW_RIVALS = re.compile(r"<@!?(\d+)> and <@!?(\d+)> are now Rivals")
+
+
+def take_rivalry_post(message):
+    """This bot's own "are now Rivals" post: restores a Rivalry the database
+    has no record of. Never touches a pair with any Rivalry on record."""
+    m = NOW_RIVALS.search(message.content or "")
+    return bool(m) and store.restore_rivalry(int(m.group(1)), int(m.group(2)))
+
+
 BOARD_TAKERS = ((RESULTS_HEAD, take_results), (AWARDS_HEAD, take_awards),
                 (KEEPSAKES_HEAD, take_keepsakes))
 
@@ -1901,10 +1911,16 @@ async def catch_up_board():
         ch = bot.get_channel(BOARD_CHANNEL) or await bot.fetch_channel(BOARD_CHANNEL)
         n = 0
         async for message in ch.history(limit=2000, oldest_first=True):
-            n += take_board_post(message)
+            if message.author == bot.user:
+                take_rivalry_post(message)
+            else:
+                n += take_board_post(message)
         log.info("Board catch-up: %s Contest Bot posts read", n)
     except discord.HTTPException:
         log.warning("Board catch-up failed")
+    # The Rivals post the Contest Bot reads for Rival results at every close:
+    # make sure it is on the Board (Craig, 13 December: it never was).
+    await refresh_ledger()
 
 
 @bot.event

@@ -427,6 +427,19 @@ class Store:
                         (status, closed, by, rid))
         self.db.commit()
 
+    def restore_rivalry(self, a, b):
+        """A Rivalry read back from its Board announcement, only when this
+        pair has no Rivalry on record at all (a lost database). True if added."""
+        if self.db.execute(
+                "SELECT 1 FROM rivalries WHERE (asker=? AND other=?) OR (asker=? AND other=?)",
+                (a, b, b, a)).fetchone():
+            return False
+        self.db.execute(
+            "INSERT INTO rivalries(asker,other,status,created_at) VALUES(?,?,?,?)",
+            (a, b, "rivals", now_iso()))
+        self.db.commit()
+        return True
+
     def all_rivalries(self):
         return [(r["asker"], r["other"]) for r in self.db.execute(
             "SELECT asker, other FROM rivalries WHERE status='rivals' ORDER BY id")]
