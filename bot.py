@@ -1829,23 +1829,9 @@ async def chronicle_all(c, now_utc):
 
 @bot.event
 async def on_message(message: discord.Message):
-    # The Contest Bot's head-to-head results for each Rivalry, on the Board.
-    if (message.author.bot and message.author != bot.user and BOARD_CHANNEL
-            and message.channel.id == BOARD_CHANNEL
-            and (message.content or "").startswith(RESULTS_HEAD)):
-        take_results(message)
-        return
-    # The Contest Bot's awards, on the Board, for /profile.
-    if (message.author.bot and message.author != bot.user and BOARD_CHANNEL
-            and message.channel.id == BOARD_CHANNEL
-            and (message.content or "").startswith(AWARDS_HEAD)):
-        take_awards(message)
-        return
-    # The Contest Bot's Keepsakes, on the Board, for /profile.
-    if (message.author.bot and message.author != bot.user and BOARD_CHANNEL
-            and message.channel.id == BOARD_CHANNEL
-            and (message.content or "").startswith(KEEPSAKES_HEAD)):
-        take_keepsakes(message)
+    # The Contest Bot's Rival results, awards and Keepsakes, on the Board,
+    # for /profile.
+    if BOARD_CHANNEL and take_board_post(message):
         return
     if message.author.bot or not message.reference or not message.reference.message_id:
         return
@@ -1888,9 +1874,45 @@ async def setup_hook():
     tick.start()
 
 
+BOARD_TAKERS = ((RESULTS_HEAD, take_results), (AWARDS_HEAD, take_awards),
+                (KEEPSAKES_HEAD, take_keepsakes))
+
+
+def take_board_post(message):
+    """Count one Contest Bot post on the Board, if it is one /profile reads.
+    Safe to run on the same post again: each is counted once by its id."""
+    if (not message.author.bot or message.author == bot.user
+            or message.channel.id != BOARD_CHANNEL):
+        return False
+    for head, take in BOARD_TAKERS:
+        if (message.content or "").startswith(head):
+            take(message)
+            return True
+    return False
+
+
+async def catch_up_board():
+    """Read back the Board's past Contest Bot posts at start-up (Craig,
+    13 December), so a post made while this bot was offline, or for a pair
+    who became Rivals after the Contest, still reaches /profile."""
+    if not BOARD_CHANNEL:
+        return
+    try:
+        ch = bot.get_channel(BOARD_CHANNEL) or await bot.fetch_channel(BOARD_CHANNEL)
+        n = 0
+        async for message in ch.history(limit=2000, oldest_first=True):
+            n += take_board_post(message)
+        log.info("Board catch-up: %s Contest Bot posts read", n)
+    except discord.HTTPException:
+        log.warning("Board catch-up failed")
+
+
 @bot.event
 async def on_ready():
     log.info("Logged in as %s", bot.user)
+    if not getattr(bot, "caught_up", False):
+        bot.caught_up = True
+        await catch_up_board()
 
 
 if __name__ == "__main__":

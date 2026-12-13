@@ -182,6 +182,42 @@ def test_keepsakes_show_on_profile_and_staff_look_up():
     assert "Nobody holds" in bot.keepsakes_text("Xatu")
 
 
+
+def test_board_catch_up_reads_past_posts_once():
+    """Start-up catch-up (13 December): a past post is counted, a rerun is not,
+    and a result for a pair who became Rivals later now counts."""
+    import types
+    s = setup()
+    saved, bot.BOARD_CHANNEL = bot.BOARD_CHANNEL, 77
+    try:
+        _catch_up(s)
+    finally:
+        bot.BOARD_CHANNEL = saved
+
+
+def _catch_up(s):
+    import types
+    board = types.SimpleNamespace(id=77)
+    other = types.SimpleNamespace(bot=True)
+    def post(mid, text, channel=board, author=other):
+        return types.SimpleNamespace(id=mid, content=text, channel=channel, author=author)
+    results = post(970, "⚔️ **Rival results**: First\n<@1> beat <@2>")
+    assert bot.take_board_post(results)            # not Rivals yet: nothing counted
+    assert s.rival_record(CRAIG, NELL) == (0, 0, 0)
+    bot.BOARD_CHANNEL = 0                           # no ledger post in the test
+    start(CRAIG, NELL); answer(NELL, 1, True)
+    bot.BOARD_CHANNEL = 77
+    awards = post(971, "🏅 **Awards**: First\n<@1> Crowd Fave")
+    for m in (results, awards, results, awards):    # catch-up run twice
+        bot.take_board_post(m)
+    assert s.rival_record(CRAIG, NELL) == (1, 0, 0)
+    assert s.award_counts(CRAIG) == [("Crowd Fave", 1)]
+    human = types.SimpleNamespace(bot=False)
+    assert not bot.take_board_post(post(972, "🏅 **Awards**: x\n<@1> Fake", author=human))
+    assert not bot.take_board_post(post(973, "🏅 **Awards**: x\n<@1> Fake",
+                                        channel=types.SimpleNamespace(id=5)))
+    assert s.award_counts(CRAIG) == [("Crowd Fave", 1)]
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):
