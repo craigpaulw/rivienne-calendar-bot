@@ -218,6 +218,23 @@ def _catch_up(s):
                                         channel=types.SimpleNamespace(id=5)))
     assert s.award_counts(CRAIG) == [("Crowd Fave", 1)]
 
+
+def test_rivalry_restored_from_its_board_post_only_when_unknown():
+    """13 December: a Rivalry the database lost comes back from its post."""
+    s = setup()
+    text = "⚔️ **<@1> and <@3> are now Rivals.** Finish above your Rival..."
+    assert bot.take_rivalry_post(Post(980, text))
+    assert s.rivals_of(CRAIG) == [FINN] or FINN in s.rivals_of(CRAIG)
+    assert not bot.take_rivalry_post(Post(980, text))     # already there
+    start(CRAIG, NELL); answer(NELL, 2, True)
+    bot.BOARD_CHANNEL, saved = 0, bot.BOARD_CHANNEL
+    try:
+        asyncio.run(bot.rivalry_end.callback(Interaction(User(CRAIG)), player=User(NELL)))
+    finally:
+        bot.BOARD_CHANNEL = saved
+    assert not bot.take_rivalry_post(Post(981, "<@1> and <@2> are now Rivals"))
+    assert NELL not in s.rivals_of(CRAIG)                 # an ended Rivalry stays ended
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):
