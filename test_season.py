@@ -177,6 +177,20 @@ def test_the_turn_waits_for_the_post_time():
     assert not any("begins" in x for x in said)
 
 
+def test_the_start_date_comes_from_bot_settings():
+    s = setup(start=None)
+    c = bot.sheet.get()
+    c.settings["season 1 start"] = "2027-01-04"
+    assert bot.first_season(c).isoformat() == "2027-01-04"
+    c.settings["season 1 start"] = "2027-01-05"      # a Tuesday
+    assert bot.first_season(c) is None
+    c.settings["season 1 start"] = "January"
+    assert bot.first_season(c) is None
+    s.put("season_first", FIRST)                      # /season start: wins over the sheet
+    assert bot.first_season(c).isoformat() == FIRST
+    c.settings.pop("season 1 start")
+
+
 # ---------- prompts ----------
 
 def test_every_job_has_six_prompts():

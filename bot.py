@@ -2235,14 +2235,25 @@ tree.add_command(book_group)
 
 # ---------- the Season ----------
 
-def first_season():
-    """The day Season 1 starts, set by staff with /season. None until then."""
+def first_season(c):
+    """The day Season 1 starts: the date staff set with /season, or else the "Season 1 start"
+    line in Bot settings. None while neither gives a Monday."""
     v = store.get("season_first")
-    return date.fromisoformat(v) if v else None
+    if v:
+        return date.fromisoformat(v)
+    raw = (c.settings.get("season 1 start") or "").strip()
+    try:
+        d = date.fromisoformat(raw)
+    except ValueError:
+        d = None
+    if raw and (d is None or d.weekday() != 0):
+        log.warning("Bot settings: Season 1 start should be a Monday, as 2027-01-04. It says %r.", raw)
+        return None
+    return d
 
 
 def season_now(c):
-    return season.season_on(first_season(), now_local(c).date())
+    return season.season_on(first_season(c), now_local(c).date())
 
 
 def day_text(d):
@@ -2353,8 +2364,8 @@ async def season_cmd(interaction: discord.Interaction, start: str = None):
         lines = [f"**Season {s.number}, week {s.week} of {season.SEASON_WEEKS}.** It ends on {day_text(s.end)}."]
         if s.last_week:
             lines.append("This is the last week, so no Contests are planned.")
-    elif first_season():
-        lines = [f"**Season 1 starts on {day_text(first_season())}.**"]
+    elif first_season(c):
+        lines = [f"**Season 1 starts on {day_text(first_season(c))}.**"]
     else:
         lines = ["**Season 1 has no start date yet.** Staff set it with `/season start`."]
     lm = store.landmark_effort(interaction.user.id, s.number)
