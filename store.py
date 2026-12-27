@@ -62,6 +62,21 @@ CREATE TABLE IF NOT EXISTS awards(
 CREATE TABLE IF NOT EXISTS debts(
   id INTEGER PRIMARY KEY, fixer INTEGER, debtor INTEGER, helped TEXT, status TEXT,
   handed_to INTEGER, channel_id INTEGER, message_id INTEGER, created_at TEXT, closed_at TEXT);
+CREATE TABLE IF NOT EXISTS master_uses(
+  id INTEGER PRIMARY KEY, user_id INTEGER, job TEXT, season INTEGER, target INTEGER,
+  what TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS landmarks(
+  id INTEGER PRIMARY KEY, name TEXT, region TEXT, what TEXT, proposer INTEGER,
+  proposed_season INTEGER, stage TEXT, founded_season INTEGER DEFAULT 0,
+  own_terms INTEGER DEFAULT 0, recorded INTEGER DEFAULT 0, epitaph INTEGER DEFAULT 0, at TEXT);
+CREATE TABLE IF NOT EXISTS landmark_scenes(
+  landmark_id INTEGER, thread_id INTEGER, setter INTEGER, witness INTEGER, kind TEXT,
+  season INTEGER, at TEXT, PRIMARY KEY(landmark_id, thread_id));
+CREATE TABLE IF NOT EXISTS landmark_claims(
+  id INTEGER PRIMARY KEY, landmark_id INTEGER, thread_id INTEGER, claimant INTEGER,
+  unmaking INTEGER DEFAULT 0, created_at TEXT, passed INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS landmark_agreed(
+  landmark_id INTEGER, user_id INTEGER, PRIMARY KEY(landmark_id, user_id));
 """
 
 # Columns added after the database was already live. CREATE TABLE IF NOT EXISTS will not add a
@@ -560,6 +575,109 @@ class Store:
         return self.db.execute(
             "SELECT * FROM debts WHERE status='owed' AND debtor=? ORDER BY id", (user,)).fetchall()
 
+    # Master effects: one row for each use, so the once-a-Season and once-ever limits hold
+    def add_master_use(self, user, job, season, target=None, what=""):
+        self.db.execute(
+            "INSERT INTO master_uses(user_id,job,season,target,what,at) VALUES(?,?,?,?,?,?)",
+            (user, job, season, target, what, now_iso()))
+        self.db.commit()
+
+    def master_uses(self, user=None, job=None, season=None, target=None):
+        q, args = "SELECT * FROM master_uses WHERE 1=1", []
+        for col, v in (("user_id", user), ("job", job), ("season", season), ("target", target)):
+            if v is not None:
+                q += f" AND {col}=?"
+                args.append(v)
+        return self.db.execute(q + " ORDER BY id", args).fetchall()
+
+    # Landmarks
+    def add_landmark(self, name, region, what, proposer, season, stage, own_terms=False):
+        cur = self.db.execute(
+            "INSERT INTO landmarks(name,region,what,proposer,proposed_season,stage,"
+            "founded_season,own_terms,recorded,at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (name, region, what, proposer, season, stage, season if own_terms else 0,
+             int(own_terms), int(own_terms), now_iso()))
+        self.db.commit()
+        return cur.lastrowid
+
+    def landmark(self, lid):
+        return self.db.execute("SELECT * FROM landmarks WHERE id=?", (lid,)).fetchone()
+
+    def landmark_named(self, name):
+        """The live Landmark with this name. A forgotten one gives its name up."""
+        return self.db.execute(
+            "SELECT * FROM landmarks WHERE LOWER(name)=LOWER(?) "
+            "ORDER BY stage='forgotten', id DESC", ((name or "").strip(),)).fetchone()
+
+    def landmarks(self):
+        return self.db.execute("SELECT * FROM landmarks ORDER BY id").fetchall()
+
+    def set_landmark(self, lid, **fields):
+        for k, v in fields.items():
+            self.db.execute(f"UPDATE landmarks SET {k}=? WHERE id=?", (v, lid))
+        self.db.commit()
+
+    def founders(self, lid):
+        return [r["setter"] for r in self.db.execute(
+            "SELECT setter FROM landmark_scenes WHERE landmark_id=? AND kind='founding' "
+            "ORDER BY at", (lid,))]
+
+    def add_landmark_scene(self, lid, thread_id, setter, witness, kind, season):
+        """False when this thread has already counted for this Landmark."""
+        try:
+            self.db.execute(
+                "INSERT INTO landmark_scenes VALUES(?,?,?,?,?,?,?)",
+                (lid, thread_id, setter, witness, kind, season, now_iso()))
+            self.db.commit()
+            return True
+        except sqlite3.IntegrityError:
+            return False
+
+    def landmark_scene_count(self, lid, season=None, kind=None):
+        q, args = "SELECT COUNT(*) c FROM landmark_scenes WHERE landmark_id=?", [lid]
+        for col, v in (("season", season), ("kind", kind)):
+            if v is not None:
+                q += f" AND {col}=?"
+                args.append(v)
+        return self.db.execute(q, args).fetchone()["c"]
+
+    def landmark_thread_counted(self, lid, thread_id):
+        return self.db.execute(
+            "SELECT 1 FROM landmark_scenes WHERE landmark_id=? AND thread_id=?",
+            (lid, thread_id)).fetchone() is not None
+
+    def landmark_effort(self, user, season):
+        """What this Trainer has already put their one Landmark of the Season into: the row
+        they proposed, or somebody else's that they set a founding scene at. None if free."""
+        return self.db.execute(
+            "SELECT * FROM landmarks WHERE proposer=? AND proposed_season=? AND own_terms=0",
+            (user, season)).fetchone() or self.db.execute(
+            "SELECT l.* FROM landmarks l JOIN landmark_scenes s ON s.landmark_id=l.id "
+            "WHERE s.setter=? AND s.season=? AND s.kind='founding' AND l.proposer != ?",
+            (user, season, user)).fetchone()
+
+    def new_landmark_claim(self, lid, thread_id, claimant, unmaking=False):
+        cur = self.db.execute(
+            "INSERT INTO landmark_claims(landmark_id,thread_id,claimant,unmaking,created_at) "
+            "VALUES(?,?,?,?,?)", (lid, thread_id, claimant, int(unmaking), now_iso()))
+        self.db.commit()
+        return cur.lastrowid
+
+    def landmark_claim(self, cid):
+        return self.db.execute("SELECT * FROM landmark_claims WHERE id=?", (cid,)).fetchone()
+
+    def pass_landmark_claim(self, cid):
+        self.db.execute("UPDATE landmark_claims SET passed=1 WHERE id=?", (cid,))
+        self.db.commit()
+
+    def agree_unmaking(self, lid, user):
+        self.db.execute("INSERT OR IGNORE INTO landmark_agreed VALUES(?,?)", (lid, user))
+        self.db.commit()
+
+    def agreed_unmaking(self, lid):
+        return {r["user_id"] for r in self.db.execute(
+            "SELECT user_id FROM landmark_agreed WHERE landmark_id=?", (lid,))}
+
     # reset a retired Trainer
     def reset_user(self, user, by):
         n = self.count(user)
@@ -577,6 +695,9 @@ class Store:
         d.execute("DELETE FROM job_tells WHERE user_id=?", (user,))
         d.execute("DELETE FROM meta WHERE k LIKE ?", (f"jobrank:{user}:%",))
         d.execute("DELETE FROM meta WHERE k=?", (f"wayshrine:{user}",))
+        # Their next Trainer earns Master effects afresh. Landmarks belong to the island and stay.
+        d.execute("DELETE FROM master_uses WHERE user_id=?", (user,))
+        d.execute("DELETE FROM landmark_claims WHERE claimant=? AND passed=0", (user,))
         d.execute("INSERT INTO resets VALUES(?,?,?,?)", (user, by, n, now_iso()))
         d.commit()
         return n

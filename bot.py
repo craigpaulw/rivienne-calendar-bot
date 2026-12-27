@@ -1,6 +1,7 @@
 """Rivienne Calendar Bot: daily custom posts, Stamps, Bynames and the Chronicle."""
 import logging
 import os
+import random
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -13,7 +14,9 @@ from dotenv import load_dotenv
 
 import jobs
 import logic
+import prompts
 import roster
+import season
 from content import Sheet
 from store import Store
 
@@ -532,6 +535,8 @@ def job_embed(member, j, row, c, data=None):
             effect_note = " (locked until rank 3)"
     elif rank < 3:
         effect_note = " (locked until rank 3)"
+    else:
+        effect_note = f" ({effect_state(member.id, j, season_now(c).number)})"
     emb.add_field(name=f"Master effect - {j.master}{effect_note}", value=j.effect[:1024],
                   inline=False)
 
@@ -1507,6 +1512,14 @@ async def reset_cmd(interaction: discord.Interaction, player: discord.Member):
 
 # ---------- the Chronicle: every entry goes through here ----------
 
+REGION_NAMES = [f"{logic.SUBREGION[b]} ({b})" for b in logic.BIOMES] + ["The circuit"]
+
+
+async def region_autocomplete(interaction: discord.Interaction, current: str):
+    cur = current.lower()
+    return [app_commands.Choice(name=n, value=n) for n in REGION_NAMES if cur in n.lower()]
+
+
 ENTRY_MAX = 280
 
 # These two are the Chronicle's own, not a Job's.
@@ -1554,18 +1567,26 @@ async def post_entry(kind, text, author_id, named_ids):
 
 
 class ConfirmEntry(discord.ui.View):
-    def __init__(self, author, kind, text, named):
+    def __init__(self, author, kind, text, named, check=None, done=None):
+        """check() says why the entry can no longer go in, or ''. done() records it once it has."""
         super().__init__(timeout=180)
         self.author, self.kind, self.text, self.named = author, kind, text, named
+        self.check, self.done = check, done
 
     @discord.ui.button(label="Add to the Chronicle", style=discord.ButtonStyle.success)
     async def go(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.author:
             return await interaction.response.send_message("Not yours to confirm.", ephemeral=True)
+        block = self.check() if self.check else ""     # two previews can be open at once
+        if block:
+            self.stop()
+            return await interaction.response.send_message(block, ephemeral=True)
+        self.stop()
         await interaction.response.defer(ephemeral=True)
         msg = await post_entry(self.kind, self.text, self.author, self.named)
+        if self.done:
+            self.done()          # only once it is written, so a failed post never costs the effect
         await interaction.followup.send(f"Written. {msg.jump_url}", ephemeral=True)
-        self.stop()
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
     async def no(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1573,13 +1594,96 @@ class ConfirmEntry(discord.ui.View):
         self.stop()
 
 
+def entry_rules(member, kind, entry, named, place, region, update):
+    """(check, done, title) for one Chronicle entry. A Landmark's entry is its founders' to write,
+    once when it is mapped and once if it is forgotten. A Job's is its Master's, as often as the
+    effect allows. A Master Contest win has no rule to check here."""
+    c = sheet.get()
+    if kind == FIXED_ENTRY_TYPES[0]:
+        def mine():
+            return [lm for lm in store.landmarks()
+                    if (exempt(c, member) or member.id in landmark_founders(lm))
+                    and ((lm["stage"] in season.ON_MAP and not lm["recorded"])
+                         or (lm["stage"] == season.FORGOTTEN and not lm["epitaph"]))]
+
+        def pick():
+            due = mine()
+            if place:
+                return next((lm for lm in due if lm["name"].lower() == place.strip().lower()), None)
+            return due[0] if len(due) == 1 else None
+
+        def check():
+            if pick():
+                return ""
+            due = mine()
+            if not due:
+                return ("There is no Landmark waiting for your entry. Its three founders write one "
+                        "together when it joins the map, and one if it is ever forgotten.")
+            return "Say which one under `place`: " + ", ".join(f"**{lm['name']}**" for lm in due) + "."
+
+        def done():
+            lm = pick()
+            store.set_landmark(lm["id"], **{"epitaph" if lm["stage"] == season.FORGOTTEN
+                                            else "recorded": 1})
+        return check, done, kind
+
+    try:
+        data = jobsheet.get()
+    except Exception:
+        data = None
+    j = job_of_kind(kind, data)
+    if j is None:
+        if " - " in kind:
+            return (lambda: "I can't read the Job list from the Character Sheet right now. "
+                            "Try again in a few minutes."), None, kind
+        return (lambda: ""), None, kind
+    if update:
+        def check_update():
+            if j.name not in season.FOLLOW_UP_JOBS:
+                return f"A {j.name}'s entry is written once, so there is nothing to add to."
+            if not exempt(c, member) and not store.master_uses(member.id, j.name):
+                return f"You have not used your {j.name} Master effect yet, so there is nothing to add to."
+            return ""
+        return check_update, None, f"{kind} (update)"
+    target = named[0] if named else None
+    where = next((r for r in REGION_NAMES if (region or "").strip().lower() in
+                  (r.lower(), r.split(" (")[0].lower())), None)
+
+    def check_use():
+        block = master_block(c, member, j, data, target)
+        if block:
+            if j.name in season.FOLLOW_UP_JOBS and store.master_uses(member.id, j.name):
+                block += " To add to it, such as how it ended, run this again with `update` set to True."
+            return block
+        if j.name in season.PLACE_JOBS:
+            if not place or not where:
+                return (f"This puts your {season.PLACE_JOBS[j.name]} on the map, so fill in its name under "
+                        "`place` and where it stands under `region`.")
+            there = store.landmark_named(place)
+            if there and there["stage"] != season.FORGOTTEN:
+                return f"There is already a place called **{there['name']}** on the island."
+        return ""
+
+    def done_use():
+        record_use(c, member, j, target if season.effect_limit(j.effect) == "trainer" else None,
+                   (place or entry)[:200])
+        if j.name in season.PLACE_JOBS:
+            store.add_landmark(place.strip(), where, entry, member.id, season_now(c).number,
+                               season.MAPPED, own_terms=True)
+    return check_use, done_use, kind
+
+
 @tree.command(name="chronicle", description="Write an entry in the Chronicle", guild=GUILD)
 @app_commands.describe(kind="What you are recording", entry="Your two lines. Entries are never edited, so read it twice",
-                       named1="Someone named in the entry", named2="Another person named", named3="Another person named")
-@app_commands.autocomplete(kind=entry_type_autocomplete)
+                       named1="Someone named in the entry", named2="Another person named", named3="Another person named",
+                       place="Its name: a Landmark you founded, or your graveyard, house or wayshrine",
+                       region="Where your graveyard, house or wayshrine stands",
+                       update="True to add to an effect you have already used, such as who closed a case")
+@app_commands.autocomplete(kind=entry_type_autocomplete, region=region_autocomplete)
 async def chronicle_cmd(interaction: discord.Interaction, kind: str,
                         entry: app_commands.Range[str, 10, ENTRY_MAX],
-                        named1: discord.Member = None, named2: discord.Member = None, named3: discord.Member = None):
+                        named1: discord.Member = None, named2: discord.Member = None, named3: discord.Member = None,
+                        place: app_commands.Range[str, 3, 80] = None, region: str = None, update: bool = False):
     # The list is suggested, not enforced, by Discord, so check it here. An entry can never be
     # edited or removed, so a mistyped kind would be permanent.
     allowed = entry_types()
@@ -1589,10 +1693,15 @@ async def chronicle_cmd(interaction: discord.Interaction, kind: str,
             "That is not one of the Chronicle's entry kinds. Pick one from the list as you type:\n"
             + "\n".join(f"- {k}" for k in allowed), ephemeral=True)
     named = [m.id for m in (named1, named2, named3) if m and not m.bot]
+    check, done, kind = entry_rules(interaction.user, kind, entry, named, place, region, update)
+    block = check()
+    if block:
+        return await interaction.response.send_message(
+            block, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
     preview = f"**{kind}**\n{entry}\n\n" + (f"Named: {' '.join(f'<@{n}>' for n in named)}\n\n" if named else "")
     await interaction.response.send_message(
         preview + "This goes into the Chronicle for good. It can't be edited or removed afterwards.",
-        view=ConfirmEntry(interaction.user.id, kind, entry, named), ephemeral=True,
+        view=ConfirmEntry(interaction.user.id, kind, entry, named, check, done), ephemeral=True,
         allowed_mentions=discord.AllowedMentions.none())
 
 
@@ -1603,7 +1712,14 @@ async def chronicle_cmd(interaction: discord.Interaction, kind: str,
 # "to the Board"), so a reworded Job follows. Smuggler, Ranger and Rancher write nothing.
 # Unlike the Chronicle, the Board is a notice board: posts are current, not history.
 
+SCENE_POSTS = ["Looking for", "Offering"]      # anyone may post these
+
+
 def board_types():
+    return SCENE_POSTS + board_jobs()
+
+
+def board_jobs():
     try:
         return jobsheet.get().board_kinds()
     except Exception:
@@ -1617,8 +1733,8 @@ async def board_type_autocomplete(interaction: discord.Interaction, current: str
     return [app_commands.Choice(name=n[:100], value=n) for n in board_types() if cur in n.lower()][:25]
 
 
-@tree.command(name="board", description="Post a Master effect to the Board", guild=GUILD)
-@app_commands.describe(kind="Which Master effect", post="What you are putting up")
+@tree.command(name="board", description="Ask for a scene, offer one, or post a Master effect", guild=GUILD)
+@app_commands.describe(kind="Looking for a scene, offering one, or which Master effect", post="What you are putting up")
 @app_commands.autocomplete(kind=board_type_autocomplete)
 async def board_cmd(interaction: discord.Interaction, kind: str,
                     post: app_commands.Range[str, 5, 600]):
@@ -1631,9 +1747,25 @@ async def board_cmd(interaction: discord.Interaction, kind: str,
         return await interaction.response.send_message(
             "That is not one of the Board's post kinds. Pick one from the list as you type:\n"
             + "\n".join(f"- {k}" for k in allowed), ephemeral=True)
+    c = sheet.get()
+    if kind not in SCENE_POSTS:
+        try:
+            data = jobsheet.get()
+        except Exception:
+            data = None
+        j = job_of_kind(kind, data)
+        if j is None:
+            return await interaction.response.send_message(
+                "I can't read the Job list from the Character Sheet right now. Try again in a few minutes.",
+                ephemeral=True)
+        block = master_block(c, interaction.user, j, data)
+        if block:
+            return await interaction.response.send_message(block, ephemeral=True)
     emb = discord.Embed(title=kind, description=post, colour=0xA68000)
     emb.set_footer(text=f"Posted by {interaction.user.display_name}")
     msg = await say(BOARD_CHANNEL, embed=emb)
+    if kind not in SCENE_POSTS:
+        record_use(c, interaction.user, j, None, post[:200])
     await interaction.response.send_message(f"Posted to the Board. {msg.jump_url}", ephemeral=True)
 
 
@@ -1756,6 +1888,518 @@ async def debt_list(interaction: discord.Interaction):
 tree.add_command(debt_group)
 
 
+# ---------- the Season ----------
+
+def first_season():
+    """The day Season 1 starts, set by staff with /season. None until then."""
+    v = store.get("season_first")
+    return date.fromisoformat(v) if v else None
+
+
+def season_now(c):
+    return season.season_on(first_season(), now_local(c).date())
+
+
+def day_text(d):
+    return f"{d.day} {d.strftime('%B %Y')}"
+
+
+async def season_step(c, now):
+    """Turns the Season on its first day, at the usual post time, and announces it. A turn missed
+    while the bot was offline is caught up in order, so no Landmark skips a stage."""
+    s = season_now(c)
+    if s.number == 0 or not CALENDAR_CHANNEL:
+        return
+    if now.date() == s.start and (now.hour, now.minute) < post_time(c):
+        return
+    done = int(store.get("season_turned") or 0)
+    if done < s.number:
+        moved = {}
+        for ended in range(done, s.number):
+            for lm in store.landmarks():
+                active = store.landmark_scene_count(lm["id"], season=ended) > 0
+                stage = season.after_turn(lm["stage"], lm["founded_season"], ended, active,
+                                          bool(lm["own_terms"]))
+                if stage != lm["stage"]:
+                    moved[lm["id"]] = stage
+                    store.set_landmark(lm["id"], stage=stage)
+            store.put("season_turned", str(ended + 1))
+        await say(CALENDAR_CHANNEL, embed=season_embed(s, moved),
+                  allowed_mentions=discord.AllowedMentions.none())
+        for lid, stage in moved.items():
+            if stage in (season.MAPPED, season.FORGOTTEN):
+                await ask_founders(store.landmark(lid))
+    if s.last_week and not store.get(f"season_last:{s.number}"):
+        store.put(f"season_last:{s.number}", "1")
+        await say(CALENDAR_CHANNEL, content=(
+            f"**The last week of Season {s.number}.** No Contests are planned. Finish things, change "
+            f"Job, and read the Chronicle back. Season {s.number + 1} starts on "
+            f"{day_text(s.end + timedelta(days=1))}."))
+
+
+def season_embed(s, moved):
+    lines = [f"It runs for {season.SEASON_WEEKS} weeks, to {day_text(s.end)}. The last week is a rest.",
+             "Every once-a-Season Master effect can be used again, and you each have one Landmark "
+             "to propose or help found."]
+    heads = {season.MAPPED: "Joined the map", season.QUIET: "Fell quiet",
+             season.FORGOTTEN: "Forgotten"}
+    for stage, head in heads.items():
+        names = [f"- **{lm['name']}**, {lm['region']}" for lm in store.landmarks()
+                 if moved.get(lm["id"]) == stage]
+        if names:
+            lines.append(f"**{head}**\n" + "\n".join(names))
+    return discord.Embed(title=f"Season {s.number} begins", colour=0x7B3FE4,
+                         description="\n\n".join(lines)[:4000])
+
+
+async def ask_founders(lm):
+    who = " ".join(f"<@{u}>" for u in store.founders(lm["id"]))
+    if not who:
+        return
+    what = ("is on the map" if lm["stage"] == season.MAPPED else "has been forgotten")
+    await say(CALENDAR_CHANNEL, content=(
+        f"{who} **{lm['name']}** {what}. **Write its entry together with `/chronicle`**: pick "
+        f"Landmark (founders), and its name under `place`."),
+        allowed_mentions=discord.AllowedMentions(users=True))
+
+
+@tree.command(name="season", description="The Season now, and what you have left to use in it", guild=GUILD)
+@app_commands.describe(start="Staff: the Monday Season 1 starts, such as 2027-01-04")
+async def season_cmd(interaction: discord.Interaction, start: str = None):
+    c = sheet.get()
+    if start:
+        if not staff_only(interaction):
+            return await interaction.response.send_message(
+                "Only staff can set when Season 1 starts.", ephemeral=True)
+        if season_now(c).number:
+            return await interaction.response.send_message(
+                "Season 1 has already started, so its start date can't move.", ephemeral=True)
+        try:
+            d = date.fromisoformat(start.strip())
+        except ValueError:
+            return await interaction.response.send_message(
+                "Write the date as year-month-day, such as 2027-01-04.", ephemeral=True)
+        if d.weekday() != 0:
+            return await interaction.response.send_message(
+                f"Weeks run Monday to Sunday, so a Season starts on a Monday. The next one after that "
+                f"date is {season.next_monday(d).isoformat()}.", ephemeral=True)
+        if d < now_local(c).date():
+            return await interaction.response.send_message(
+                "That day has passed. Pick today or a later Monday.", ephemeral=True)
+        store.put("season_first", d.isoformat())
+        return await interaction.response.send_message(
+            f"Season 1 starts on Monday {day_text(d)}. I'll announce it that day, and every "
+            f"{season.SEASON_WEEKS} weeks after.", ephemeral=True)
+    s = season_now(c)
+    if s.number:
+        lines = [f"**Season {s.number}, week {s.week} of {season.SEASON_WEEKS}.** It ends on {day_text(s.end)}."]
+        if s.last_week:
+            lines.append("This is the last week, so no Contests are planned.")
+    elif first_season():
+        lines = [f"**Season 1 starts on {day_text(first_season())}.**"]
+    else:
+        lines = ["**Season 1 has no start date yet.** Staff set it with `/season start`."]
+    lm = store.landmark_effort(interaction.user.id, s.number)
+    lines.append(f"Your Landmark this Season: **{lm['name']}**." if lm else
+                 "Your Landmark this Season: not used. Propose one with `/landmark propose`, or set a "
+                 "founding scene at somebody else's.")
+    try:
+        held = masters_held(c, interaction.user.id, jobsheet.get())
+    except Exception:
+        held = []
+    for j in held:
+        lines.append(f"{j.name} Master effect: {effect_state(interaction.user.id, j, s.number)}.")
+    await interaction.response.send_message("\n".join(lines), ephemeral=True)
+
+
+# ---------- the weekly prompt ----------
+
+class PostPrompt(discord.ui.View):
+    def __init__(self, owner, job, prompt):
+        super().__init__(timeout=900)
+        self.owner, self.job, self.prompt = owner, job, prompt
+
+    @discord.ui.button(label="Post it to the Board", style=discord.ButtonStyle.success)
+    async def go(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.owner:
+            return await interaction.response.send_message("Not yours to post.", ephemeral=True)
+        key = f"promptposted:{self.owner}:{logic.week_key(now_local(sheet.get()).date())}"
+        if store.get(key):
+            return await interaction.response.send_message("It is already on the Board.", ephemeral=True)
+        store.put(key, "1")
+        self.stop()
+        emb = discord.Embed(title=f"This week: {self.job}", colour=0xA68000,
+                            description=f"{self.prompt}\n\nFrom {interaction.user.mention}. Reply to play it.")
+        msg = await say(BOARD_CHANNEL, embed=emb, allowed_mentions=discord.AllowedMentions.none())
+        await interaction.response.send_message(f"Posted to the Board. {msg.jump_url}", ephemeral=True)
+
+
+@tree.command(name="prompt", description="Draw this week's scene idea for your Job", guild=GUILD)
+async def prompt_cmd(interaction: discord.Interaction):
+    uid = interaction.user.id
+    job = rowget(store.job_choice(uid), "job")
+    lines = prompts.PROMPTS.get(job)
+    if not lines:
+        return await interaction.response.send_message(
+            "Prompts go with a Job. Pick yours with `/job` first.", ephemeral=True)
+    week = logic.week_key(now_local(sheet.get()).date())
+    key = f"prompt:{uid}:{week}"
+    had, _, n = (store.get(key) or "").partition("|")
+    if had != job:
+        last = store.get(f"promptlast:{uid}:{job}")
+        n = random.choice([str(i) for i in range(len(lines)) if str(i) != last])
+        store.put(key, f"{job}|{n}")
+        store.put(f"promptlast:{uid}:{job}", n)
+    text = lines[int(n)]
+    kw = {"view": PostPrompt(uid, job, text)} if BOARD_CHANNEL else {}
+    await interaction.response.send_message(
+        f"**This week, {job}:** {text}\n\nIt is only an idea, and there is a new one on Monday.",
+        ephemeral=True, **kw)
+
+
+# ---------- Master effects: who may use one, and how often ----------
+
+def job_of_kind(kind, data):
+    """'Writer - Biographer' -> the Writer. None for a kind that is not a Job's."""
+    return data.job(kind.split(" - ")[0]) if data and " - " in kind else None
+
+
+def effect_state(user_id, j, number):
+    limit = season.effect_limit(j.effect)
+    if limit == "ever":
+        return "already used" if store.master_uses(user_id, j.name) else "ready"
+    if limit == "season":
+        return "used this Season" if store.master_uses(user_id, j.name, number) else "ready"
+    if limit == "season_trainer":
+        return "ready, once a Season for each Trainer"
+    if limit == "trainer":
+        return "ready, once for each Trainer"
+    return "ready"
+
+
+def exempt(c, member):
+    """A Contest Master who does not also play is posting for the game, not for a Trainer."""
+    return is_staff(member) and member.id not in plays_too(c)
+
+
+def master_block(c, member, j, data, target=None):
+    """Why this player cannot use this Master effect now, or '' if they can."""
+    if exempt(c, member):
+        return ""
+    if all(m.name != j.name for m in masters_held(c, member.id, data)):
+        return (f"That is a Master's effect. You can use it once you are a **{j.master}**, the top "
+                f"rank of the {j.name}. `/job` shows how far off you are.")
+    limit, number = season.effect_limit(j.effect), season_now(c).number
+    if limit == "ever" and store.master_uses(member.id, j.name):
+        return f"You have already used your {j.name} Master effect. It works once ever."
+    if limit == "season" and store.master_uses(member.id, j.name, number):
+        return f"You have already used your {j.name} Master effect this Season. It is ready again next Season."
+    if limit in ("trainer", "season_trainer"):
+        if target is None:
+            return "This effect is for one Trainer, so name them in the command as well."
+        if store.master_uses(member.id, j.name, number if limit == "season_trainer" else None, target):
+            when = "this Season" if limit == "season_trainer" else "already, and it works once for each Trainer"
+            return f"You have used this for <@{target}> {when}."
+    return ""
+
+
+def record_use(c, member, j, target=None, what=""):
+    if not exempt(c, member):
+        store.add_master_use(member.id, j.name, season_now(c).number, target, what)
+
+
+async def unwritten_autocomplete(interaction: discord.Interaction, current: str):
+    cur = current.lower()
+    return [app_commands.Choice(name=n, value=n) for n in season.UNWRITTEN_JOBS if cur in n.lower()]
+
+
+@tree.command(name="effect", description="Smuggler, Ranger or Rancher Master: use your effect", guild=GUILD)
+@app_commands.describe(job="Which Job's Master effect",
+                       what="The back way, the wild Pokémon you name, or the Pokémon you breed",
+                       trainer="Ranger and Rancher: the Trainer in the scene with you")
+@app_commands.autocomplete(job=unwritten_autocomplete)
+async def effect_cmd(interaction: discord.Interaction, job: str,
+                     what: app_commands.Range[str, 3, 200], trainer: discord.Member = None):
+    c, me = sheet.get(), interaction.user
+    try:
+        data = jobsheet.get()
+    except Exception:
+        return await interaction.response.send_message(
+            "I can't read the Job list from the Character Sheet right now. Try again in a few minutes.",
+            ephemeral=True)
+    j = data.job(job)
+    if not j or j.name not in season.UNWRITTEN_JOBS:
+        return await interaction.response.send_message(
+            "This is for the " + ", ".join(season.UNWRITTEN_JOBS) + ". The others go through "
+            "`/chronicle` or `/board`.", ephemeral=True)
+    if trainer and (trainer.bot or trainer.id == me.id):
+        return await interaction.response.send_message("Name another player's Trainer.", ephemeral=True)
+    target = trainer.id if trainer and j.name != "Smuggler" else None
+    number = season_now(c).number
+    if j.name == "Ranger":
+        # One wild Pokémon a Season, which each Trainer may meet once a Season.
+        named = store.master_uses(me.id, j.name, number)
+        block = "" if named else master_block(c, me, j, data)
+        if not block and named and named[0]["what"].lower() != what.strip().lower():
+            block = f"You named **{named[0]['what']}** this Season. You can name another next Season."
+        if not block and target and store.master_uses(None, j.name, number, target):
+            block = f"<@{target}> has already met a Ranger's wild Pokémon this Season."
+        if not block and named and not target:
+            block = f"You have already named **{named[0]['what']}**. Add the Trainer who is meeting it."
+    else:
+        block = master_block(c, me, j, data, target)
+    if block:
+        return await interaction.response.send_message(
+            block, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+    record_use(c, me, j, target, what.strip())
+    who = f" with <@{target}>" if target else ""
+    nxt = {"Smuggler": "Anyone you tell in a scene may use it until the end of the Season.",
+           "Ranger": ("They may spend a Wandering Encounter to meet it, once you have played the scene "
+                      "there together. **Tell your Contest Master.**" if target else
+                      "Play a scene there with a Trainer, then run this again and name them."),
+           "Rancher": ("Play the scene at your yard together. The Pokémon's owner must agree. "
+                       "**Tell your Contest Master**, who swaps it for a Wandering Encounter.")}[j.name]
+    await interaction.response.send_message(
+        f"Noted: **{what.strip()}**{who}. {nxt}", ephemeral=True,
+        allowed_mentions=discord.AllowedMentions.none())
+
+
+# ---------- Landmarks ----------
+
+async def landmark_autocomplete(interaction: discord.Interaction, current: str):
+    cur = current.lower()
+    return [app_commands.Choice(name=lm["name"][:100], value=lm["name"][:100])
+            for lm in store.landmarks()
+            if lm["stage"] != season.FORGOTTEN and cur in lm["name"].lower()][:25]
+
+
+def landmark_founders(lm):
+    return [lm["proposer"]] if lm["own_terms"] else store.founders(lm["id"])
+
+
+def scene_kind(lm, setter, number):
+    """(kind, note) for an ordinary scene set at a Landmark: founding, mapping or visit."""
+    founders = landmark_founders(lm)
+    if lm["stage"] == season.PROPOSED:
+        if setter in founders:
+            return "visit", "You are already one of its founders, so this one is a visit."
+        if setter != lm["proposer"]:
+            spent = store.landmark_effort(setter, number)
+            if spent:
+                return "visit", (f"Your Landmark this Season is **{spent['name']}**, so this one is a "
+                                 "visit and does not help found it.")
+        return "founding", f"It counts as one of its {season.FOUNDING_SCENES} founding scenes."
+    if lm["stage"] == season.FOUNDED:
+        if setter in founders:
+            return "visit", "You founded it, so another Trainer has to set the scene that maps it."
+        return "mapping", "It is the scene that puts this Landmark on the map."
+    if lm["stage"] == season.QUIET:
+        return "visit", "It wakes this Landmark up."
+    return "visit", ""
+
+
+landmark_group = app_commands.Group(name="landmark", description="Places players add to the island",
+                                    guild_ids=[GUILD_ID] if GUILD_ID else None)
+
+
+@landmark_group.command(name="propose", description="Propose a Landmark on the Board")
+@app_commands.describe(name="What it is called", region="Where it is, or the circuit if it travels",
+                       what="Two sentences on what it is")
+@app_commands.autocomplete(region=region_autocomplete)
+async def landmark_propose(interaction: discord.Interaction, name: app_commands.Range[str, 3, 80],
+                           region: str, what: app_commands.Range[str, 10, 400]):
+    c = sheet.get()
+    number = season_now(c).number
+    region = next((r for r in REGION_NAMES if region.strip().lower() in
+                   (r.lower(), r.split(" (")[0].lower())), None)
+    if region is None:
+        return await interaction.response.send_message(
+            "Pick the region from the list as you type.", ephemeral=True)
+    if not BOARD_CHANNEL:
+        return await interaction.response.send_message(
+            "The Board channel is not set up yet. Ask a member of staff.", ephemeral=True)
+    spent = store.landmark_effort(interaction.user.id, number)
+    if spent:
+        return await interaction.response.send_message(
+            f"Your Landmark this Season is **{spent['name']}**. You can propose one, or help found "
+            "one, each Season.", ephemeral=True)
+    name = name.strip()
+    there = store.landmark_named(name)
+    if there and there["stage"] != season.FORGOTTEN:
+        return await interaction.response.send_message(
+            f"There is already a Landmark called **{there['name']}**.", ephemeral=True)
+    store.add_landmark(name, region, what.strip(), interaction.user.id, number, season.PROPOSED)
+    emb = discord.Embed(title=f"Founding: {name}", description=what.strip(), colour=0xA68000)
+    emb.add_field(name="Where", value=region)
+    emb.add_field(name="It needs", inline=False, value=(
+        f"{season.FOUNDING_SCENES} witnessed scenes set there, each by a different Trainer. "
+        "**Set one, then run `/landmark scene` in its thread.**"))
+    emb.set_footer(text=f"Proposed by {interaction.user.display_name}")
+    msg = await say(BOARD_CHANNEL, embed=emb)
+    await interaction.response.send_message(
+        f"**{name}** is proposed. {msg.jump_url}\nYou can set one of its founding scenes yourself.",
+        ephemeral=True)
+
+
+@landmark_group.command(name="scene", description="Count the scene in this thread for a Landmark")
+@app_commands.describe(landmark="Where the scene is set",
+                       unmaking="True only if the scene is about the place being lost for good")
+@app_commands.autocomplete(landmark=landmark_autocomplete)
+async def landmark_scene(interaction: discord.Interaction, landmark: str, unmaking: bool = False):
+    ch = interaction.channel
+    if not in_scenes(ch):
+        return await interaction.response.send_message(
+            "Use this inside a scene thread in the Scenes channel.", ephemeral=True)
+    lm = store.landmark_named(landmark)
+    if not lm or lm["stage"] == season.FORGOTTEN:
+        return await interaction.response.send_message(
+            "There is no Landmark with that name. `/landmark list` shows them all.", ephemeral=True)
+    if store.landmark_thread_counted(lm["id"], ch.id):
+        return await interaction.response.send_message(
+            f"This scene has already counted for **{lm['name']}**.", ephemeral=True)
+    if unmaking and lm["stage"] not in season.ON_MAP:
+        return await interaction.response.send_message(
+            "Only a Landmark on the map can be unmade.", ephemeral=True)
+    if unmaking:
+        note = (f"It counts towards unmaking the place. That takes {season.UNMAKING_SCENES} scenes, and its "
+                "founders must agree with `/landmark agree`.")
+    else:
+        note = scene_kind(lm, interaction.user.id, season_now(sheet.get()).number)[1]
+    cid = store.new_landmark_claim(lm["id"], ch.id, interaction.user.id, unmaking)
+    view = discord.ui.View(timeout=None)
+    view.add_item(LandmarkPressButton(cid))
+    await interaction.response.send_message(
+        f"{interaction.user.mention} set this scene at **{lm['name']}**. {note}\n".replace(" \n", "\n") +
+        "**Another player who was in it, press the button.** A Contest Master or NPC does not count. "
+        f"The claim stays open for {logic.PRESS_DAYS} days.", view=view)
+
+
+class LandmarkPressButton(discord.ui.DynamicItem[discord.ui.Button], template=r"lmwas:(?P<cid>\d+)"):
+    def __init__(self, cid: int):
+        super().__init__(discord.ui.Button(label="I was there", style=discord.ButtonStyle.success,
+                                           custom_id=f"lmwas:{cid}"))
+        self.cid = cid
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["cid"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        await handle_landmark_press(interaction, self.cid)
+
+
+async def handle_landmark_press(interaction, cid):
+    await interaction.response.defer(ephemeral=True)
+
+    async def tell(text):
+        await interaction.followup.send(text, ephemeral=True)
+
+    claim, user, c = store.landmark_claim(cid), interaction.user, sheet.get()
+    if not claim or claim["passed"]:
+        return await tell("This claim is no longer open.")
+    if user.id == claim["claimant"]:
+        return await tell("This is your own claim. Another player who was in the scene needs to press.")
+    if datetime.now(timezone.utc) - datetime.fromisoformat(claim["created_at"]) > timedelta(days=logic.PRESS_DAYS):
+        return await tell("This claim has lapsed. Run `/landmark scene` again.")
+    if is_staff(user) and user.id not in plays_too(c):
+        return await tell("A Contest Master does not count as the witness. A player who was in the "
+                          "scene needs to press.")
+    lm, setter, number = store.landmark(claim["landmark_id"]), claim["claimant"], season_now(c).number
+    if lm["stage"] == season.FORGOTTEN:
+        return await tell("That Landmark is gone from the map.")
+    kind = "unmaking" if claim["unmaking"] else scene_kind(lm, setter, number)[0]
+    store.pass_landmark_claim(cid)
+    if not store.add_landmark_scene(lm["id"], claim["thread_id"], setter, user.id, kind, number):
+        return await tell("This scene has already counted for that Landmark.")
+    news, name = "", f"**{lm['name']}**"
+    if kind == "founding":
+        n = len(store.founders(lm["id"]))
+        if n >= season.FOUNDING_SCENES:
+            store.set_landmark(lm["id"], stage=season.FOUNDED, founded_season=number)
+            who = ", ".join(f"<@{u}>" for u in store.founders(lm["id"]))
+            news = (f"{name} is founded, by {who}. **It needs one more scene, set by any other Trainer, "
+                    "to go on the map.**")
+        state = f"That is {n} of {season.FOUNDING_SCENES} founding scenes for {name}."
+    elif kind == "mapping":
+        store.set_landmark(lm["id"], stage=season.READY)
+        state = f"{name} joins the map at the start of the next Season."
+        news = f"<@{setter}> set the scene that maps {name}. It joins the map at the start of the next Season."
+    elif kind == "unmaking":
+        state = f"Scenes unmaking {name}: {store.landmark_scene_count(lm['id'], kind='unmaking')} of {season.UNMAKING_SCENES}."
+    else:
+        state = f"Counted as a scene at {name}."
+        if lm["stage"] == season.QUIET:
+            store.set_landmark(lm["id"], stage=season.MAPPED)
+            news = f"{name} is awake again, after a scene set by <@{setter}>."
+    await tell("Witnessed. " + state)
+    try:
+        await interaction.message.edit(content=f"Scene at {name}, witnessed. Set by <@{setter}>, with <@{user.id}>.",
+                                       view=None)
+    except discord.HTTPException:
+        pass
+    if news and CALENDAR_CHANNEL:
+        await say(CALENDAR_CHANNEL, content=news, allowed_mentions=discord.AllowedMentions.none())
+    if kind == "unmaking":
+        await try_unmake(lm["id"])
+
+
+async def try_unmake(lid):
+    """Off the map once it has its scenes and every founder has agreed."""
+    lm = store.landmark(lid)
+    if (lm["stage"] not in season.ON_MAP
+            or store.landmark_scene_count(lid, kind="unmaking") < season.UNMAKING_SCENES
+            or not set(landmark_founders(lm)) <= store.agreed_unmaking(lid)):
+        return False
+    store.set_landmark(lid, stage=season.FORGOTTEN)
+    if CALENDAR_CHANNEL:
+        await say(CALENDAR_CHANNEL, content=f"**{lm['name']}** is gone from the map.")
+        await ask_founders(store.landmark(lid))
+    return True
+
+
+@landmark_group.command(name="agree", description="Founder: agree that your Landmark can be unmade")
+@app_commands.autocomplete(landmark=landmark_autocomplete)
+async def landmark_agree(interaction: discord.Interaction, landmark: str):
+    lm = store.landmark_named(landmark)
+    if not lm or lm["stage"] not in season.ON_MAP or interaction.user.id not in landmark_founders(lm):
+        return await interaction.response.send_message(
+            "Only a founder of a Landmark on the map can agree to this.", ephemeral=True)
+    store.agree_unmaking(lm["id"], interaction.user.id)
+    await interaction.response.send_message(
+        f"Noted. **{lm['name']}** goes once all its founders agree and it has {season.UNMAKING_SCENES} "
+        "scenes unmaking it.", ephemeral=True)
+    await try_unmake(lm["id"])
+
+
+@landmark_group.command(name="list", description="Every Landmark, and what each one needs next")
+async def landmark_list(interaction: discord.Interaction):
+    number = season_now(sheet.get()).number
+    blocks = []
+    for stages, head in (((season.MAPPED, season.QUIET), "On the map"),
+                         ((season.FOUNDED, season.READY), "Founded"), ((season.PROPOSED,), "Proposed")):
+        rows = []
+        for lm in store.landmarks():
+            if lm["stage"] not in stages:
+                continue
+            tail = {season.QUIET: " Quiet: one scene wakes it.",
+                    season.FOUNDED: " Needs one scene set by a Trainer who did not found it.",
+                    season.READY: " Joins the map next Season.",
+                    season.PROPOSED: f" {len(store.founders(lm['id']))} of {season.FOUNDING_SCENES} founding scenes."
+                    }.get(lm["stage"], "")
+            if lm["stage"] == season.MAPPED and not lm["own_terms"] and lm["founded_season"] != number \
+                    and not store.landmark_scene_count(lm["id"], season=number):
+                tail = " No scene yet this Season."
+            rows.append(f"- **{lm['name']}**, {lm['region']}.{tail}")
+        if rows:
+            blocks.append(f"**{head}**\n" + "\n".join(rows))
+    text = "\n\n".join(blocks) or "No Landmarks yet. Propose the first with `/landmark propose`."
+    await interaction.response.send_message(
+        embed=discord.Embed(title="Landmarks", description=text[:4000], colour=0x7B3FE4), ephemeral=True)
+
+
+tree.add_command(landmark_group)
+
+
 # ---------- the Chronicle loop ----------
 
 def parse_dt(s):
@@ -1853,6 +2497,7 @@ async def tick():
         c = sheet.get()
         now = now_local(c)
         await daily_post(c, now)
+        await season_step(c, now)
         await chronicle_all(c, now.astimezone(timezone.utc))
         last = store.get("last_backup")
         if not last or datetime.now(timezone.utc) - datetime.fromisoformat(last) > timedelta(days=7):
@@ -1869,7 +2514,7 @@ async def before_tick():
 
 @bot.event
 async def setup_hook():
-    bot.add_dynamic_items(PressButton, JobPressButton, RivalryButton)
+    bot.add_dynamic_items(PressButton, JobPressButton, RivalryButton, LandmarkPressButton)
     if GUILD:
         await tree.sync(guild=GUILD)
     tick.start()

@@ -801,8 +801,11 @@ def test_chronicle_rejects_a_kind_not_on_the_list():
 
 
 def test_chronicle_accepts_a_kind_from_the_sheet():
-    setup()
-    i = run_chronicle(User(CRAIG), "writer - biographer")      # typed in lower case
+    s = setup()
+    job_at(s, "Writer", 32)
+    i = Interaction(User(CRAIG))
+    asyncio.run(bot.chronicle_cmd.callback(i, kind="writer - biographer",      # typed in lower case
+                                           entry="a long enough line", named1=User(NELL)))
     assert "**Writer - Biographer**" in i.said(), i.said()     # normalised to the sheet's spelling
     assert i.response.view is not None
 
@@ -1073,7 +1076,10 @@ def run_board(user, kind, post="A long enough notice"):
 
 
 def test_board_takes_the_five_board_jobs_only():
-    setup()
+    s = setup()
+    for n, job in enumerate(("Builder", "Musician", "Bookmaker", "Skywatcher", "Fixer")):
+        for k in range(32):      # straight into the store: these Trainers are Masters already
+            s.add_job_scene(CRAIG, job, NELL, f"{n}-{k}", 9000 + n * 100 + k)
     bot.BOARD_CHANNEL = 31
     bot.say = board_say
     for kind in ("Builder - Master Builder", "Musician - Bandleader", "Bookmaker - Banker",
@@ -1085,6 +1091,8 @@ def test_board_takes_the_five_board_jobs_only():
                  "Writer - Biographer"):
         i = run_board(User(CRAIG), kind)
         assert "not one of the Board's post kinds" in i.said(), kind
+    for kind in ("Looking for", "Offering"):      # anybody may ask for a scene
+        assert "Posted to the Board" in run_board(User(FINN), kind).said()
 
 
 class BoardMsg(Msg):
