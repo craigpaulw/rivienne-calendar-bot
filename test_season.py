@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 import discord
 
 import bot
+import dex
 import jobs
 import logic
 import prompts
@@ -33,6 +34,17 @@ class Channel:
         self.id = cid
 
 
+class Dex(dex.Dex):
+    """Snorlax lives in two places, so its name alone is not enough."""
+
+    def __init__(self):
+        super().__init__("sheet")
+
+    def get(self):
+        return (["Arcanine", "Growlithe", "Snorlax", "Ursaring"],
+                {"Hill": ["Snorlax", "Ursaring"], "Woods": ["Snorlax"]})
+
+
 async def say(channel_id, **kw):
     emb = kw.get("embed")
     said.append((kw.get("content") or "") + (f"{emb.title}\n{emb.description}" if emb else ""))
@@ -46,6 +58,7 @@ def setup(start=FIRST, **kw):
         j.effect = EFFECTS.get(j.name, j.effect)
     bot.jobsheet = type("J", (), {"get": lambda self: data})()
     bot.say = say
+    bot.dexsheet = Dex()
     bot.BOARD_CHANNEL = bot.CHRONICLE_CHANNEL = 31
     bot.in_scenes = lambda ch: True
     if start:
@@ -407,7 +420,45 @@ def test_the_unwritten_three():
     assert "Noted" in use("Ranger", "Ursaring")
     assert "Noted" in use("Ranger", "ursaring", User(FINN))
     assert "already had" in use("Ranger", "Ursaring", User(FINN))
-    assert "You named **Ursaring**" in use("Ranger", "Snorlax", User(OTTO))
+    assert "You named **Ursaring in Stormbrow**" in use("Ranger", "Snorlax in Longfall", User(OTTO))
+
+
+def test_a_chosen_pokemon_is_posted_for_the_contest_bot():
+    s = setup()
+    master(s, CRAIG, "Ranger")
+    master(s, NELL, "Rancher")
+
+    def use(who, job, what, trainer=None, **kw):
+        return call(bot.effect_cmd, User(who), job=job, what=what, trainer=trainer, **kw).said()
+
+    assert "more than one place" in use(CRAIG, "Ranger", "Snorlax")
+    assert "don't know" in use(CRAIG, "Ranger", "Ursarign")
+    assert not s.master_uses(CRAIG)
+    said.clear()
+    assert "Noted" in use(CRAIG, "Ranger", "snorlax in longfall")
+    assert not said                                            # nobody to meet it yet
+    assert "on the Board" in use(CRAIG, "Ranger", "Snorlax in Longfall", User(FINN))
+    use(NELL, "Rancher", "Arcanine", User(OTTO), owner=User(NELL))
+    # The Contest Bot's test_invites.py holds these same two posts.
+    assert [(x.split("\n")[0], x.split("\n")[1][:15], x.split("\n")[-1]) for x in said] == [
+        ("🐾 **Chosen Pokémon**", "<@3>, <@1> has ", "-# Ranger · Snorlax · Woods"),
+        ("🐾 **Chosen Pokémon**", "<@5>, <@2> has ", "-# Rancher · Arcanine · any")], said
+
+
+def test_a_failed_invitation_uses_nothing_up():
+    s = setup()
+    master(s, CRAIG, "Ranger")
+
+    async def broken(channel_id, **kw):
+        raise RuntimeError("Discord is down")
+
+    bot.say = broken
+    try:
+        call(bot.effect_cmd, User(CRAIG), job="Ranger", what="Ursaring", trainer=User(NELL))
+        assert False, "it should have failed"
+    except RuntimeError:
+        pass
+    assert not s.master_uses(CRAIG)
 
 
 def test_one_chosen_pokemon_a_season_whoever_gives_it():

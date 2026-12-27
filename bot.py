@@ -1,4 +1,5 @@
 """Rivienne Calendar Bot: daily custom posts, Stamps, Bynames and the Chronicle."""
+import asyncio
 import logging
 import os
 import random
@@ -12,6 +13,7 @@ from discord import app_commands
 from discord.ext import tasks
 from dotenv import load_dotenv
 
+import dex
 import jobs
 import logic
 import prompts
@@ -41,6 +43,7 @@ GUILD = discord.Object(id=GUILD_ID) if GUILD_ID else None
 
 sheet = Sheet(os.getenv("SHEET_ID", ""))
 jobsheet = jobs.Jobs(os.getenv("CHARACTER_SHEET_ID", ""))
+dexsheet = dex.Dex(os.getenv("CHARACTER_SHEET_ID", ""))
 rostersheet = roster.Roster(os.getenv("ROSTER_SHEET_ID", ""))
 store = Store(os.getenv("DB_PATH", "stamps.db"))
 
@@ -1687,7 +1690,7 @@ async def handle_ask(interaction, aid, yes):
         await after_entry(kind, d["place"], d["entry"])
         await close(f"Everyone agreed, so it is in the Chronicle. {msg.jump_url}")
     else:
-        note = use_effect(sheet.get(), author, jobsheet.get(), d["job"], d["what"], d["target"])
+        note = await use_effect(sheet.get(), author, jobsheet.get(), d["job"], d["what"], d["target"])
         await close(f"<@{a['author']}> The owner agreed. {note}")
     await tell("Thanks. That's done.")
 
@@ -2468,12 +2471,25 @@ async def unwritten_autocomplete(interaction: discord.Interaction, current: str)
     return [app_commands.Choice(name=n, value=n) for n in season.UNWRITTEN_JOBS if cur in n.lower()]
 
 
+async def effect_what_autocomplete(interaction: discord.Interaction, current: str):
+    job = getattr(interaction.namespace, "job", "")
+    if job not in season.CHOSEN_POKEMON_JOBS:
+        return []
+    try:
+        rows = await asyncio.to_thread(dexsheet.choices, job)
+    except Exception:
+        return []
+    cur = current.lower()
+    hits = sorted((r[0] for r in rows if cur in r[0].lower()), key=lambda n: (not n.lower().startswith(cur), n))
+    return [app_commands.Choice(name=n, value=n) for n in hits[:25]]
+
+
 @tree.command(name="effect", description="Smuggler, Ranger or Rancher Master: use your effect", guild=GUILD)
 @app_commands.describe(job="Which Job's Master effect",
                        what="The back way, the wild Pokémon you name, or the Pokémon you breed",
                        trainer="Ranger and Rancher: the Trainer in the scene with you",
                        owner="Rancher: who owns the Pokémon you are breeding")
-@app_commands.autocomplete(job=unwritten_autocomplete)
+@app_commands.autocomplete(job=unwritten_autocomplete, what=effect_what_autocomplete)
 async def effect_cmd(interaction: discord.Interaction, job: str,
                      what: app_commands.Range[str, 3, 200], trainer: discord.Member = None,
                      owner: discord.Member = None):
@@ -2492,8 +2508,18 @@ async def effect_cmd(interaction: discord.Interaction, job: str,
     if trainer and (trainer.bot or trainer.id == me.id):
         return await interaction.response.send_message("Name another player's Trainer.", ephemeral=True)
     target = trainer.id if trainer and j.name != "Smuggler" else None
-    what = what.strip()
-    block = effect_block(c, me, data, j.name, what, target)
+    what, block = what.strip(), ""
+    if j.name in season.CHOSEN_POKEMON_JOBS:
+        if not BOARD_CHANNEL:
+            block = "The Board channel is not set up yet. Ask a member of staff."
+        else:
+            try:
+                found, block = await asyncio.to_thread(dexsheet.find, j.name, what)
+                what = found[0] if found else what
+            except Exception:
+                log.exception("could not read the species list")
+                block = "I can't read the list of Pokémon right now. Try again in a few minutes."
+    block = block or effect_block(c, me, data, j.name, what, target)
     if not block and j.name == "Rancher" and (not owner or owner.bot):
         block = "Name who owns the Pokémon you are breeding, under `owner`. They have to agree."
     if block:
@@ -2505,7 +2531,7 @@ async def effect_cmd(interaction: discord.Interaction, job: str,
                         f"{me.mention} would like to breed your **{what}** for <@{target}>.")
         return await interaction.followup.send("Asked. It counts once the owner agrees.", ephemeral=True)
     await interaction.response.send_message(
-        use_effect(c, me, data, j.name, what, target), ephemeral=True,
+        await use_effect(c, me, data, j.name, what, target), ephemeral=True,
         allowed_mentions=discord.AllowedMentions.none())
 
 
@@ -2526,22 +2552,35 @@ def effect_block(c, me, data, job, what, target):
     return block
 
 
-def use_effect(c, me, data, job, what, target):
+# The Contest Bot reads this post, so keep the format: the head, the Trainer it is for as the
+# first name, the Ranger or Rancher as the second, then "-# Job · Pokémon · biome" last. It
+# offers the Pokémon when that Trainer runs /encounter, and ticks the post once it is met.
+INVITE_HEAD = "🐾 **Chosen Pokémon**"
+
+
+async def post_invite(me, job, what, target):
+    label, species, biome = dexsheet.find(job, what)[0]
+    met = (f"<@{target}>, <@{me.id}> has led you to a wild **{species}** in {logic.SUBREGION[biome]}."
+           if job == "Ranger" else
+           f"<@{target}>, <@{me.id}> has bred a **{species}** at their yard, and its young is yours.")
+    await say(BOARD_CHANNEL, allowed_mentions=discord.AllowedMentions(users=[discord.Object(target)]), content=(
+        f"{INVITE_HEAD}\n{met}\n**Run the Contest Bot's `/encounter` when you have a Wandering Encounter, "
+        f"and choose it.** It waits for you until then.\n-# {job} · {species} · {biome or 'any'}"))
+
+
+async def use_effect(c, me, data, job, what, target):
     j = data.job(job)
-    if target:      # counted for the Trainer even when a Contest Master runs it for an NPC
+    if target:
+        await post_invite(me, j.name, what, target)
+        # counted for the Trainer even when a Contest Master runs it for an NPC
         store.add_master_use(me.id, j.name, season_now(c).number, target, what)
-    else:
-        record_use(c, me, j, None, what)
-    who = f" with <@{target}>" if target else ""
-    nxt = {"Smuggler": "Anyone you tell in a scene may use it until the end of the Season, and no Job "
-                       "can say they were seen on it.",
-           "Ranger": ("They may spend a Wandering Encounter to meet it, once you have played the scene "
-                      "there together. **Tell your Contest Master.**" if target else
-                      "Play a scene there with a Trainer, then run this again and name them."),
-           "Rancher": ("Play the scene at your yard together. **Tell your Contest Master**, who swaps it "
-                       "for a Wandering Encounter. It is the first stage of its line, at Pokémon "
-                       "Level 1, with rolled Knacks.")}[j.name]
-    return f"Noted: **{what}**{who}. {nxt}"
+        return (f"Noted: **{what}** for <@{target}>. I've told them on the Board, and the Contest Bot "
+                "will offer it when they spend a Wandering Encounter.")
+    record_use(c, me, j, None, what)
+    return f"Noted: **{what}**. " + (
+        "Play a scene there with a Trainer, then run this again and name them." if j.name == "Ranger" else
+        "Anyone you tell in a scene may use it until the end of the Season, and no Job can say they were "
+        "seen on it.")
 
 
 # ---------- Landmarks ----------
