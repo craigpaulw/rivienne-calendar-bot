@@ -1,5 +1,6 @@
 """The bot's little database. Nothing here needs hand maintenance."""
 import glob
+import json
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -75,6 +76,14 @@ CREATE TABLE IF NOT EXISTS landmark_scenes(
 CREATE TABLE IF NOT EXISTS landmark_claims(
   id INTEGER PRIMARY KEY, landmark_id INTEGER, thread_id INTEGER, claimant INTEGER,
   unmaking INTEGER DEFAULT 0, created_at TEXT, passed INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS asks(
+  id INTEGER PRIMARY KEY, what TEXT, author INTEGER, data TEXT, needs TEXT, agreed TEXT DEFAULT '',
+  status TEXT DEFAULT 'open', at TEXT);
+CREATE TABLE IF NOT EXISTS books(
+  id INTEGER PRIMARY KEY, bookmaker INTEGER, question TEXT, outcomes TEXT, season INTEGER,
+  winner INTEGER, channel_id INTEGER, message_id INTEGER, at TEXT);
+CREATE TABLE IF NOT EXISTS bets(
+  book_id INTEGER, user_id INTEGER, pick INTEGER, forfeit TEXT, PRIMARY KEY(book_id, user_id));
 CREATE TABLE IF NOT EXISTS landmark_agreed(
   landmark_id INTEGER, user_id INTEGER, PRIMARY KEY(landmark_id, user_id));
 """
@@ -590,6 +599,74 @@ class Store:
                 args.append(v)
         return self.db.execute(q + " ORDER BY id", args).fetchall()
 
+    # Agreements: something that names other players waits here until each has agreed
+    def add_ask(self, what, author, data, needs):
+        cur = self.db.execute(
+            "INSERT INTO asks(what,author,data,needs,at) VALUES(?,?,?,?,?)",
+            (what, author, json.dumps(data), ",".join(str(n) for n in needs), now_iso()))
+        self.db.commit()
+        return cur.lastrowid
+
+    def ask(self, aid):
+        """The ask as a dict, with its data and its lists of players unpacked. None if unknown."""
+        r = self.db.execute("SELECT * FROM asks WHERE id=?", (aid,)).fetchone()
+        if not r:
+            return None
+        d = dict(r)
+        d["data"] = json.loads(d["data"])
+        for k in ("needs", "agreed"):
+            d[k] = [int(x) for x in d[k].split(",") if x]
+        return d
+
+    def agree_ask(self, aid, user):
+        agreed = self.ask(aid)["agreed"]
+        if user not in agreed:
+            self.db.execute("UPDATE asks SET agreed=? WHERE id=?",
+                            (",".join(str(n) for n in agreed + [user]), aid))
+            self.db.commit()
+
+    def close_ask(self, aid, status):
+        """True for the one caller that closes it, so two presses can't both act on it."""
+        cur = self.db.execute("UPDATE asks SET status=? WHERE id=? AND status='open'", (status, aid))
+        self.db.commit()
+        return cur.rowcount == 1
+
+    # The Bookmaker's book
+    def add_book(self, bookmaker, question, outcomes, season):
+        cur = self.db.execute(
+            "INSERT INTO books(bookmaker,question,outcomes,season,at) VALUES(?,?,?,?,?)",
+            (bookmaker, question, json.dumps(outcomes), season, now_iso()))
+        self.db.commit()
+        return cur.lastrowid
+
+    def set_book_message(self, bid, channel_id, message_id):
+        self.db.execute("UPDATE books SET channel_id=?, message_id=? WHERE id=?",
+                        (channel_id, message_id, bid))
+        self.db.commit()
+
+    def book(self, bid):
+        r = self.db.execute("SELECT * FROM books WHERE id=?", (bid,)).fetchone()
+        return dict(r, outcomes=json.loads(r["outcomes"])) if r else None
+
+    def open_books(self, bookmaker=None):
+        q, args = "SELECT id FROM books WHERE winner IS NULL", []
+        if bookmaker is not None:
+            q += " AND bookmaker=?"
+            args.append(bookmaker)
+        return [self.book(r["id"]) for r in self.db.execute(q + " ORDER BY id", args).fetchall()]
+
+    def settle_book(self, bid, winner):
+        cur = self.db.execute("UPDATE books SET winner=? WHERE id=? AND winner IS NULL", (winner, bid))
+        self.db.commit()
+        return cur.rowcount == 1
+
+    def set_bet(self, bid, user, pick, forfeit):
+        self.db.execute("INSERT OR REPLACE INTO bets VALUES(?,?,?,?)", (bid, user, pick, forfeit))
+        self.db.commit()
+
+    def bets(self, bid):
+        return self.db.execute("SELECT * FROM bets WHERE book_id=? ORDER BY rowid", (bid,)).fetchall()
+
     # Landmarks
     def add_landmark(self, name, region, what, proposer, season, stage, own_terms=False):
         cur = self.db.execute(
@@ -695,9 +772,15 @@ class Store:
         d.execute("DELETE FROM job_tells WHERE user_id=?", (user,))
         d.execute("DELETE FROM meta WHERE k LIKE ?", (f"jobrank:{user}:%",))
         d.execute("DELETE FROM meta WHERE k=?", (f"wayshrine:{user}",))
-        # Their next Trainer earns Master effects afresh. Landmarks belong to the island and stay.
+        # Their next Trainer earns Master effects afresh. Landmarks belong to the island and stay,
+        # and so do the features and portraits in its halls.
+        d.execute("UPDATE master_uses SET user_id=0 WHERE user_id=? AND job IN ('Builder','Artist')", (user,))
+        d.execute("UPDATE master_uses SET target=NULL WHERE target=?", (user,))
         d.execute("DELETE FROM master_uses WHERE user_id=?", (user,))
         d.execute("DELETE FROM landmark_claims WHERE claimant=? AND passed=0", (user,))
+        d.execute("DELETE FROM asks WHERE author=? AND status='open'", (user,))
+        d.execute("DELETE FROM bets WHERE user_id=? AND book_id IN "
+                  "(SELECT id FROM books WHERE winner IS NULL)", (user,))
         d.execute("INSERT INTO resets VALUES(?,?,?,?)", (user, by, n, now_iso()))
         d.commit()
         return n

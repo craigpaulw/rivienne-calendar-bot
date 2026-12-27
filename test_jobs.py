@@ -14,15 +14,15 @@ from store import Store
 HEADER_NOTE = "Jobs - the twenty-one, fixed. Rank names are the Job's own;"
 BOARD = "Post it to the Board; it does not go in the Chronicle."
 JOB_ROWS = [
-    ["Builder", "Anywhere", "Hand", "Rigger", "Master Builder", BOARD, "r", "No"],
+    ["Builder", "Anywhere", "Hand", "Rigger", "Master Builder", "e", "r", "Yes"],
     ["Costumer", "Anywhere", "Cutter", "Tailor", "Designer", "e", "r", "Yes"],
     ["Caller", "Anywhere", "Bell", "Voice", "Herald", "e", "r", "Yes"],
     ["Writer", "Anywhere", "Scribbler", "Author", "Biographer", "e", "r", "Yes"],
     ["Artist", "Anywhere", "Sketcher", "Maker", "Laureate", "e", "r", "Yes"],
-    ["Musician", "Anywhere", "Busker", "Accompanist", "Bandleader", BOARD, "r", "No"],
+    ["Musician", "Anywhere", "Strummer", "Accompanist", "Bandleader", BOARD, "r", "No"],
     ["Mystic", "Anywhere", "Reader", "Medium", "Oracle", "e", "r", "Yes"],
     ["Shrinewarden", "Hill, Beach, Glacier, Volcano, Desert", "Novice", "Tender", "Elder", "e", "r", "Yes"],
-    ["Gravekeeper", "Anywhere", "Gravedigger", "Sexton", "Keeper", "e", "r", "Yes"],
+    ["Gravekeeper", "Anywhere", "Gravedigger", "Sexton", "Undertaker", "e", "r", "Yes"],
     ["Bookmaker", "Anywhere", "Chalker", "Layer", "Banker",
      "Post the odds to the Board. It does not go in the Chronicle.", "r", "No"],
     ["Smuggler", "Anywhere", "Mule", "Runner", "Free Trader", "Nothing is written down.", "r", "No"],
@@ -30,11 +30,11 @@ JOB_ROWS = [
     ["Coastguard", "Beach, Glacier, Tropics, Marsh", "Deckhand", "Bosun", "Captain", "e", "r", "Yes"],
     ["Officer", "Anywhere", "Cadet", "Sergeant", "Inspector", "e", "r", "Yes"],
     ["Envoy", "Anywhere", "Page", "Emissary", "Ambassador", "e", "r", "Yes"],
-    ["Ranger", "Anywhere but City", "Apprentice", "Tracker", "Old Hand", "Nothing is written down.", "r", "No"],
+    ["Ranger", "Anywhere but City", "Apprentice", "Tracker", "Wayfinder", "Nothing is written down.", "r", "No"],
     ["Skywatcher", "Anywhere", "Watch", "Weatherwise", "Stormcaller", BOARD, "r", "No"],
-    ["Researcher", "Anywhere", "Assistant", "Fellow", "Chair", "e", "r", "Yes"],
+    ["Researcher", "Anywhere", "Assistant", "Fellow", "Professor", "e", "r", "Yes"],
     ["Nurse", "Anywhere", "Aide", "Attendant", "Physician", "e", "r", "Yes"],
-    ["Rancher", "Woods, Hill, City", "Yardhand", "Groom", "Yardmaster", "Nothing is written down.", "r", "No"],
+    ["Rancher", "Woods, Hill, City", "Yardhand", "Drover", "Yardmaster", "Nothing is written down.", "r", "No"],
     ["Innkeeper", "One biome of your choice", "Doorkeeper", "Housekeeper", "Host", "e", "r", "Yes"],
 ]
 SHRINE_TELLS = [
@@ -83,10 +83,10 @@ ROWS = ([["", "", "", "", "", "", "", ""],
            ["Tag", "Effect"], ["Fast", "+2 Init Mod"], [], []]
         + TELL_ROWS)
 
-# The eight Jobs whose Master effect posts to the Board, or writes nothing.
-NOT_IN_CHRONICLE = {"Builder", "Musician", "Bookmaker", "Fixer", "Skywatcher",
+# The seven Jobs whose Master effect posts to the Board, or writes nothing.
+NOT_IN_CHRONICLE = {"Musician", "Bookmaker", "Fixer", "Skywatcher",
                     "Smuggler", "Ranger", "Rancher"}
-ON_THE_BOARD = {"Builder", "Musician", "Bookmaker", "Fixer", "Skywatcher"}
+ON_THE_BOARD = {"Musician", "Bookmaker", "Fixer", "Skywatcher"}
 
 
 def via_csv(rows):
@@ -291,10 +291,10 @@ def test_every_where_renders():
 def test_chronicle_kinds():
     d = jobs.parse(via_csv(ROWS))
     kinds = d.chronicle_kinds()
-    assert len(kinds) == 13, kinds
+    assert len(kinds) == 14, kinds
     assert "Writer - Biographer" in kinds
     assert "Innkeeper - Host" in kinds
-    assert "Gravekeeper - Keeper" in kinds
+    assert "Gravekeeper - Undertaker" in kinds
     for name in NOT_IN_CHRONICLE:
         assert not any(k.startswith(name + " -") for k in kinds), name
     # every kind is "Job - Master title", matching the sheet
@@ -382,12 +382,12 @@ def test_homegrown_thresholds_and_regions():
 
 
 def test_rank_thresholds():
-    assert [logic.job_rank(n) for n in (0, 1, 7, 8, 31, 32, 99)] == [1, 1, 1, 2, 2, 3, 3]
+    assert [logic.job_rank(n) for n in (0, 1, 7, 8, 23, 24, 99)] == [1, 1, 1, 2, 2, 3, 3]
     assert logic.job_next(0) == (8, 2)
     assert logic.job_next(7) == (1, 2)
-    assert logic.job_next(8) == (24, 3)
-    assert logic.job_next(31) == (1, 3)
-    assert logic.job_next(32) is None
+    assert logic.job_next(8) == (16, 3)
+    assert logic.job_next(23) == (1, 3)
+    assert logic.job_next(24) is None
 
 
 def test_week_key():

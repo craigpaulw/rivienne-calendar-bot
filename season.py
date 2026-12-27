@@ -16,7 +16,17 @@ STAGE_WORDS = {
 ON_MAP = (MAPPED, QUIET)
 
 # Jobs whose Master effect puts a place on the map on its own terms, and the kind of place.
-PLACE_JOBS = {"Gravekeeper": "graveyard", "Innkeeper": "house", "Shrinewarden": "wayshrine"}
+PLACE_JOBS = {"Coastguard": "shipwreck", "Gravekeeper": "graveyard", "Innkeeper": "house",
+              "Shrinewarden": "wayshrine"}
+
+# Jobs whose Master effect leaves something in a hall or square for good.
+HALL_JOBS = {"Builder": "feature", "Artist": "portrait"}
+
+GATHERING_DAYS = 7        # how long a Caller's gathering lasts, and earns Stamps
+WEEKS_AHEAD = 12          # how far ahead a Skywatcher can claim a week
+
+# A Trainer can use only one of these a Season to choose the Pokémon they meet.
+CHOSEN_POKEMON_JOBS = ("Ranger", "Rancher")
 
 # Jobs whose Chronicle entry can have a later part: who came, who found what, who broke the
 # truce, who closed the case. Adding one never uses the effect again.
@@ -50,6 +60,12 @@ def season_on(first: date | None, today: date) -> Season:
 def next_monday(d: date) -> date:
     """d itself when it is a Monday, otherwise the Monday after it."""
     return d + timedelta(days=-d.weekday() % 7)
+
+
+def weather_weeks(today: date) -> list:
+    """The Mondays a Skywatcher can claim: next Monday and the weeks after it."""
+    first = next_monday(today + timedelta(days=1))
+    return [first + timedelta(weeks=n) for n in range(WEEKS_AHEAD)]
 
 
 def effect_limit(effect: str) -> str:

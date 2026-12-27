@@ -16,7 +16,7 @@ VOTE_DAYS = 7
 LINE_DAYS = 7          # players get a week to write the Chronicle line
 
 JOB_RANK2 = 8          # witnessed Job scenes for the second rank
-JOB_RANK3 = 32         # witnessed Job scenes for Master
+JOB_RANK3 = 24         # witnessed Job scenes for Master
 
 BIOMES = ["Woods", "Marsh", "Hill", "Beach", "Glacier", "Tropics",
           "Mountain", "Volcano", "Desert", "City"]
@@ -138,7 +138,7 @@ def claim_passes(presses, claimant: int) -> bool:
 
 def job_rank(scenes: int, thresholds=None) -> int:
     """Which rank a count of witnessed Job scenes has reached: 1, 2 or 3.
-    thresholds = (rank 2, Master); the defaults are 8 and 32."""
+    thresholds = (rank 2, Master); the defaults are 8 and 24."""
     r2, r3 = thresholds or (JOB_RANK2, JOB_RANK3)
     if scenes >= r3:
         return 3
@@ -159,7 +159,7 @@ def job_next(scenes: int, thresholds=None):
 
 # Homegrown Settled In (Class Level 3): Jobs in the declared home region rank up faster.
 HOMEGROWN_RANK2 = 6
-HOMEGROWN_RANK3 = 24
+HOMEGROWN_RANK3 = 18
 HOMEGROWN_CLASS = "Homegrown"
 SETTLED_IN_LEVEL = 3
 
