@@ -1532,8 +1532,9 @@ FIXED_ENTRY_TYPES = ["Landmark (founders)", "Master Contest win"]
 # The live list comes from the sheet, so this copy is a safety net, not the source of truth.
 FALLBACK_ENTRY_TYPES = [
     "Builder - Master Builder", "Costumer - Designer", "Caller - Herald", "Writer - Biographer", "Artist - Laureate",
-    "Mystic - Oracle", "Shrinewarden - Elder", "Gravekeeper - Undertaker", "Coastguard - Captain",
-    "Officer - Inspector", "Envoy - Ambassador", "Researcher - Professor", "Nurse - Physician",
+    "Musician - Bandleader", "Mystic - Oracle", "Shrinewarden - Elder", "Gravekeeper - Undertaker",
+    "Smuggler - Free Trader", "Coastguard - Captain", "Officer - Inspector", "Envoy - Ambassador",
+    "Skywatcher - Stormcaller", "Researcher - Professor", "Nurse - Physician",
     "Innkeeper - Host",
 ]
 
@@ -1665,22 +1666,31 @@ async def handle_ask(interaction, aid, yes):
         return await tell("This has lapsed. They can ask you again.")
     if not yes:
         if store.close_ask(aid, "declined"):
+            if a["what"] == "disguise":
+                await dm(a["author"], "They would rather not wear the disguise. Nothing was used up.")
             await close(f"<@{a['author']}> This one is not going ahead. Nothing was written or used up.")
         return await tell("Noted. Nothing was written.")
     store.agree_ask(aid, uid)
     if not set(a["needs"]) <= set(store.ask(aid)["agreed"]):
         return await tell("Noted. It goes ahead once everyone it names has agreed.")
-    author = interaction.guild.get_member(a["author"]) or await interaction.guild.fetch_member(a["author"])
+    guild = interaction.guild or bot.get_guild(GUILD_ID)        # a disguise is answered in private messages
+    author = guild.get_member(a["author"]) or await guild.fetch_member(a["author"])
     d = a["data"]
     if a["what"] == "chronicle":
         check, done, kind = entry_rules(author, d["kind"], d["entry"], d["named"], d["place"],
                                         d["region"], d["update"])
         block = check()
+    elif a["what"] == "secret":
+        block = "" if store.secret(d["secret"])["status"] == "open" else "It has already come out."
+    elif a["what"] == "disguise":
+        block = secret_block(sheet.get(), author, "Costumer", d["wearer"])
     else:
         block = effect_block(sheet.get(), author, jobsheet.get(), d["job"], d["what"], d["target"])
     if not store.close_ask(aid, "blocked" if block else "agreed"):
         return await tell("This has already been settled.")
     if block:
+        if a["what"] == "disguise":
+            await dm(a["author"], f"They said yes, but it can't go ahead now. {block}")
         await close(f"<@{a['author']}> Everyone agreed, but this can't go ahead now. {block}")
         return await tell("Thanks. It can't go ahead now, and I've told them why.")
     if a["what"] == "chronicle":
@@ -1689,6 +1699,14 @@ async def handle_ask(interaction, aid, yes):
             done()
         await after_entry(kind, d["place"], d["entry"])
         await close(f"Everyone agreed, so it is in the Chronicle. {msg.jump_url}")
+    elif a["what"] == "secret":
+        msg = await end_secret(store.secret(d["secret"]), d["how"], uid)
+        await close(f"It is out, and in the Chronicle. {msg.jump_url}")
+    elif a["what"] == "disguise":
+        msg = await start_secret(author, "disguise", "Costumer", d["stranger"], d["about"], d["wearer"])
+        over = "**When the disguise is over, run `/disguise unmasked` in the server.** Either of you can."
+        await close(f"You are **{d['stranger']}** now. {msg.jump_url}\n{over}")
+        await dm(a["author"], f"They said yes. **{d['stranger']}** is on the Board. {msg.jump_url}\n{over}")
     else:
         note = await use_effect(sheet.get(), author, jobsheet.get(), d["job"], d["what"], d["target"])
         await close(f"<@{a['author']}> The owner agreed. {note}")
@@ -1746,6 +1764,8 @@ def entry_rules(member, kind, entry, named, place, region, update):
                 return f"You have not used your {j.name} Master effect yet, so there is nothing to add to."
             return ""
         return check_update, None, f"{kind} (update)"
+    if j.name in SECRET_JOBS:
+        return (lambda: SECRET_JOBS[j.name]), None, kind
     target = named[0] if named else None
     where = next((r for r in REGION_NAMES if (region or "").strip().lower() in
                   (r.lower(), r.split(" (")[0].lower())), None)
@@ -1756,6 +1776,10 @@ def entry_rules(member, kind, entry, named, place, region, update):
             if j.name in season.FOLLOW_UP_JOBS and store.master_uses(member.id, j.name):
                 block += " To add to it, such as how it ended, run this again with `update` set to True."
             return block
+        if j.name == "Skywatcher":
+            return "Post your storm with `/board` first. Come back here once it has passed, with `update` set to True."
+        if j.name == "Mystic" and not [n for n in named if n != member.id]:
+            return "Name the Trainer whose fear it is, under `named1`. Their player chooses it, and has to agree."
         if j.name == "Caller" and not place:
             return "Give your gathering a name under `place`. I'll open it for a week when this is written."
         if j.name in season.HALL_JOBS and not place:
@@ -1828,10 +1852,10 @@ async def chronicle_cmd(interaction: discord.Interaction, kind: str,
 
 # ---------- the Board: Master effects that are posted, not recorded, and Fixer debts ----------
 #
-# Four Jobs' Master effects go to the Board rather than the Chronicle: Musician, Bookmaker,
-# Skywatcher and Fixer. The Bookmaker's goes through /book, which also takes the bets. Which
+# Some Jobs' Master effects go to the Board: Bookmaker, Skywatcher and Fixer. The Bookmaker's goes through /book, which also takes the bets. Which
 # ones is read off the sheet (a Master effect that says "to the Board"), so a reworded Job
-# follows. Smuggler, Ranger and Rancher write nothing.
+# follows. The Smuggler and the Costumer go through /heist and /disguise, which leave the name
+# off. Ranger and Rancher go through /effect.
 # Unlike the Chronicle, the Board is a notice board: posts are current, not history.
 
 SCENE_POSTS = ["Looking for", "Offering"]      # anyone may post these
@@ -1846,8 +1870,7 @@ def board_jobs():
         return jobsheet.get().board_kinds()
     except Exception:
         log.exception("could not read the Jobs for the Board list")
-        return ["Musician - Bandleader", "Bookmaker - Banker",
-                "Fixer - Patron", "Skywatcher - Stormcaller"]
+        return ["Bookmaker - Banker", "Fixer - Patron", "Skywatcher - Stormcaller"]
 
 
 async def board_type_autocomplete(interaction: discord.Interaction, current: str):
@@ -1867,21 +1890,20 @@ def board_claim(c, j, region, week, trainer, me):
     Where two can't both be true, such as one week's weather, the first to post has it."""
     if j.name == "Bookmaker":
         return "Open your book with `/book open`, so I can take the bets.", None, ""
-    if j.name == "Musician":
+    if j.name in SECRET_JOBS:
+        return SECRET_JOBS[j.name], None, ""
+    if j.name == "Skywatcher":
+        weeks = {d.isoformat(): d for d in season.weather_weeks(now_local(c).date())}
         where = next((r for r in REGION_NAMES[:-1] if (region or "").strip().lower() in
                       (r.lower(), r.split(" (")[0].lower())), None)
         if not where:
-            return "Pick the sub-region your tune is for, under `region`.", None, ""
-        key = f"tune:{season_now(c).number}:{where}"
-        return (f"**{where}** already has its tune this Season. Pick another sub-region."
-                if store.get(key) else ""), key, f"The tune of {where} this Season."
-    if j.name == "Skywatcher":
-        weeks = {d.isoformat(): d for d in season.weather_weeks(now_local(c).date())}
+            return "Pick the sub-region your storm hits, under `region`.", None, ""
         if week not in weeks:
-            return "Pick the week your weather lasts from the list, under `week`.", None, ""
+            return "Pick the week your storm lasts from the list, under `week`.", None, ""
         key = f"weather:{week}"
         return ("Another Skywatcher has that week. Pick another." if store.get(key) else ""), key, (
-            f"The weather for the week of {day_text(weeks[week])}, in every scene that starts that week.")
+            f"A great storm over **{where}** in the week of {day_text(weeks[week])}. Every scene there that "
+            "week plays through it.")
     if j.name == "Fixer" and (not trainer or trainer.bot or trainer.id == me.id):
         return "Name the Trainer the job is for, under `trainer`.", None, ""
     return "", None, ""
@@ -1889,8 +1911,8 @@ def board_claim(c, j, region, week, trainer, me):
 
 @tree.command(name="board", description="Ask for a scene, offer one, or post a Master effect", guild=GUILD)
 @app_commands.describe(kind="Looking for a scene, offering one, or which Master effect", post="What you are putting up",
-                       region="Musician: the sub-region your tune is for",
-                       week="Skywatcher: the week your weather lasts",
+                       region="Skywatcher: the sub-region your storm hits",
+                       week="Skywatcher: the week your storm lasts",
                        trainer="Fixer: the Trainer the job is for")
 @app_commands.autocomplete(kind=board_type_autocomplete, region=region_autocomplete, week=week_autocomplete)
 async def board_cmd(interaction: discord.Interaction, kind: str,
@@ -1922,10 +1944,11 @@ async def board_cmd(interaction: discord.Interaction, kind: str,
             block, key, line = board_claim(c, j, region, week, trainer, interaction.user)
         if block:
             return await interaction.response.send_message(block, ephemeral=True)
-        if key:
-            store.put(key, post)         # held before the post goes up, so two can't both have it
         if line:
             post = f"{post}\n\n{line}"
+        if key:
+            store.put(key, post)         # held before the post goes up, so two can't both have it
+            store.put(key.replace("weather:", "weatherby:"), str(interaction.user.id))
     emb = discord.Embed(title=kind, description=post, colour=0xA68000)
     emb.set_footer(text=f"Posted by {interaction.user.display_name}")
     kw = {}
@@ -2233,6 +2256,185 @@ async def book_settle(interaction: discord.Interaction, happened: str):
 tree.add_command(book_group)
 
 
+# ---------- secrets: the Smuggler's heist and the Costumer's disguise ----------
+#
+# Each goes on the Board with no name behind it. Who it was stays in the store until somebody
+# finds out, or the Season ends, so every reply here is private until then.
+
+SECRET_JOBS = {"Smuggler": "Use `/heist pull`, so I can leave your name off it.",
+               "Costumer": "Use `/disguise make`, so I can keep who it is a secret."}
+
+heist_group = app_commands.Group(name="heist", description="The Smuggler's heist",
+                                 guild_ids=[GUILD_ID] if GUILD_ID else None)
+disguise_group = app_commands.Group(name="disguise", description="The Costumer's disguise",
+                                    guild_ids=[GUILD_ID] if GUILD_ID else None)
+
+
+def secret_embed(x):
+    is_open = x["status"] == "open"
+    if x["kind"] == "heist":
+        title = "Stolen" if is_open else "Stolen, and returned"
+        text = f"**{x['what']}** has gone from {x['about']}."
+        end = ("Nobody knows who took it. **Anyone may play a scene hunting for it.**" if is_open else
+               "It is back, and the Chronicle says who took it.")
+    else:
+        title = "A stranger on the island" if is_open else "A stranger, unmasked"
+        text = f"**{x['what']}.** {x['about']}"
+        end = ("Nobody knows who they are. **Anyone may play a scene to find out.**" if is_open else
+               "The Chronicle says who they were.")
+    return discord.Embed(title=title, description=f"{text}\n\n{end}", colour=0xA68000 if is_open else 0x555555)
+
+
+def secret_block(c, member, job, wearer=None):
+    """Why this Smuggler or Costumer can't start one now, or ''."""
+    if not BOARD_CHANNEL or not CHRONICLE_CHANNEL:
+        return "The Board and the Chronicle are not both set up yet. Ask a member of staff."
+    try:
+        data = jobsheet.get()
+    except Exception:
+        return "I can't read the Job list from the Character Sheet right now. Try again in a few minutes."
+    j = data.job(job)
+    block = master_block(c, member, j, data) if j else f"There is no {job} Job."
+    if not block and job == "Smuggler" and store.open_secret("heist", member.id):
+        block = "Your last heist is not over yet. Run `/heist caught` when it is."
+    if not block and wearer and store.open_secret("disguise", wearer):
+        block = "They can't take a disguise right now."
+    return block
+
+
+async def start_secret(member, kind, job, what, about, wearer=None):
+    """Posts it to the Board unsigned, and only then uses the effect up."""
+    c = sheet.get()
+    sid = store.add_secret(kind, member.id, what, about, season_now(c).number, wearer)
+    try:
+        msg = await say(BOARD_CHANNEL, embed=secret_embed(store.secret(sid)),
+                        allowed_mentions=discord.AllowedMentions.none())
+    except Exception:
+        store.drop_secret(sid)
+        raise
+    store.set_secret_message(sid, msg.channel.id, msg.id)
+    record_use(c, member, jobsheet.get().job(job), None, what)
+    return msg
+
+
+async def end_secret(x, how, by=None):
+    """Writes the truth in the Chronicle, then marks the Board post. Closed only once it is
+    written, so a failed post never loses the ending."""
+    if x["kind"] == "heist":
+        kind, text = "Smuggler - The Heist", (f"**{x['what']}**, gone from {x['about']}. "
+                                              f"<@{x['author']}> took it.")
+    else:
+        kind, text = "Costumer - The Disguise", (f"**{x['what']}** was <@{x['wearer']}> all along, "
+                                                 f"dressed by <@{x['author']}>.")
+    msg = await post_entry(kind, f"{text}\n\n{how}", x["author"], [by] if by else [])
+    store.end_secret(x["id"])
+    try:
+        ch = bot.get_channel(x["channel_id"]) or await bot.fetch_channel(x["channel_id"])
+        await (await ch.fetch_message(x["message_id"])).edit(embed=secret_embed(store.secret(x["id"])))
+    except discord.HTTPException:
+        log.warning("could not update secret %s on the Board", x["id"])
+    return msg
+
+
+async def secret_out(interaction, kind, how, by):
+    """The scene where it came out. Whoever found out is named in the Chronicle, so they agree first."""
+    x = store.open_secret(kind, interaction.user.id)
+    if not x:
+        return await interaction.response.send_message(f"You have no {kind} under way.", ephemeral=True)
+    if by and (by.bot or by.id in (x["author"], x["wearer"])):
+        return await interaction.response.send_message("Name another player's Trainer.", ephemeral=True)
+    await interaction.response.defer(ephemeral=True)
+    if by:
+        found = "caught" if kind == "heist" else "unmasked"
+        await ask_named(interaction, "secret", dict(secret=x["id"], how=how), [by.id],
+                        f"You {found} {interaction.user.mention} ({x['what']}). This will go in the "
+                        f"Chronicle, and it names you.\n{how}")
+        return await interaction.followup.send("Asked. I'll write it once they agree.", ephemeral=True)
+    msg = await end_secret(x, how)
+    await interaction.followup.send(f"Written. {msg.jump_url}", ephemeral=True)
+
+
+@heist_group.command(name="pull", description="Smuggler Master: steal something the island knows")
+@app_commands.describe(what="What you took, such as The Longfall bell. Never another player's, unless they agree",
+                       place="Where it has gone missing from")
+async def heist_pull(interaction: discord.Interaction, what: app_commands.Range[str, 3, 100],
+                     place: app_commands.Range[str, 3, 100]):
+    block = secret_block(sheet.get(), interaction.user, "Smuggler")
+    if block:
+        return await interaction.response.send_message(block, ephemeral=True)
+    await interaction.response.defer(ephemeral=True)
+    msg = await start_secret(interaction.user, "heist", "Smuggler", what.strip(), place.strip())
+    await interaction.followup.send(
+        f"It's gone, and nobody knows it was you. {msg.jump_url}\n**If you are caught in a scene, run "
+        "`/heist caught`.** If you never are, I'll tell the Chronicle when the Season ends.", ephemeral=True)
+
+
+@heist_group.command(name="caught", description="Smuggler: you were caught, or you owned up")
+@app_commands.describe(how="Two lines on how it ended", by="The Trainer who caught you. Leave empty if you owned up")
+async def heist_caught(interaction: discord.Interaction, how: app_commands.Range[str, 10, ENTRY_MAX],
+                       by: discord.Member = None):
+    await secret_out(interaction, "heist", how, by)
+
+
+async def dm(user_id, text, view=None):
+    """A private message. True if it could be sent."""
+    try:
+        user = bot.get_user(user_id) or await bot.fetch_user(user_id)
+        await user.send(text, **({"view": view} if view else {}))
+        return True
+    except discord.HTTPException:
+        return False
+
+
+@disguise_group.command(name="make", description="Costumer Master: turn a willing Trainer into a stranger")
+@app_commands.describe(trainer="Who you are dressing. I ask them privately", stranger="The stranger's name",
+                       about="One line on who the stranger seems to be")
+async def disguise_make(interaction: discord.Interaction, trainer: discord.Member,
+                        stranger: app_commands.Range[str, 3, 60], about: app_commands.Range[str, 10, 300]):
+    if trainer.bot or trainer.id == interaction.user.id:
+        return await interaction.response.send_message("Name another player's Trainer.", ephemeral=True)
+    block = secret_block(sheet.get(), interaction.user, "Costumer", trainer.id)
+    if block:
+        return await interaction.response.send_message(block, ephemeral=True)
+    await interaction.response.defer(ephemeral=True)
+    aid = store.add_ask("disguise", interaction.user.id,
+                        dict(wearer=trainer.id, stranger=stranger.strip(), about=about.strip()), [trainer.id])
+    view = discord.ui.View(timeout=None)
+    view.add_item(AskButton(aid, True))
+    view.add_item(AskButton(aid, False))
+    sent = await dm(trainer.id, (
+        f"{interaction.user.mention} would like to disguise your Trainer as **{stranger}**. {about}\n\nYou would "
+        "play them as a stranger until someone unmasks you or the Season ends. Then the Chronicle says who it was.\n\n"
+        f"**Answer with a button below, and tell nobody.** It lapses after {logic.PRESS_DAYS} days."), view)
+    if not sent:
+        store.close_ask(aid, "blocked")
+        return await interaction.followup.send(
+            "I can't message them privately. **Ask them to allow direct messages from this server, then run "
+            "this again.** Nothing was used up.", ephemeral=True)
+    await interaction.followup.send("Asked them privately. I'll message you with their answer.", ephemeral=True)
+
+
+@disguise_group.command(name="unmasked", description="The disguise is over: someone found out, or you took it off")
+@app_commands.describe(how="Two lines on how it ended", by="The Trainer who found out. Leave empty if nobody did")
+async def disguise_unmasked(interaction: discord.Interaction, how: app_commands.Range[str, 10, ENTRY_MAX],
+                            by: discord.Member = None):
+    await secret_out(interaction, "disguise", how, by)
+
+
+async def secrets_step(c, now):
+    """A heist or a disguise nobody solved comes out when the next Season starts."""
+    s = season_now(c)
+    if not CHRONICLE_CHANNEL or (now.date() == s.start and (now.hour, now.minute) < post_time(c)):
+        return
+    for x in store.open_secrets(before=s.number):
+        await end_secret(x, "They were never caught. It came back as quietly as it went."
+                         if x["kind"] == "heist" else "Nobody ever found out.")
+
+
+tree.add_command(heist_group)
+tree.add_command(disguise_group)
+
+
 # ---------- the Season ----------
 
 def first_season(c):
@@ -2294,16 +2496,25 @@ async def season_step(c, now):
 
 
 async def weather_step(c, now):
-    """Announces a Skywatcher's weather once, on the Monday its week starts."""
+    """Announces a Skywatcher's storm on the Monday its week starts, and asks what it changed on
+    the Monday after."""
     monday = now.date() - timedelta(days=now.weekday())
-    sky = store.get(f"weather:{monday.isoformat()}")
-    if (not sky or not CALENDAR_CHANNEL or store.get(f"weathersaid:{monday.isoformat()}")
-            or (now.date() == monday and (now.hour, now.minute) < post_time(c))):
+    if not CALENDAR_CHANNEL or (now.date() == monday and (now.hour, now.minute) < post_time(c)):
         return
-    store.put(f"weathersaid:{monday.isoformat()}", "1")
-    await say(CALENDAR_CHANNEL, embed=discord.Embed(
-        title="This week's weather", colour=0x7B3FE4,
-        description=f"{sky}\n\nEvery scene that starts this week shares it."))
+    sky = store.get(f"weather:{monday.isoformat()}")
+    if sky and not store.get(f"weathersaid:{monday.isoformat()}"):
+        store.put(f"weathersaid:{monday.isoformat()}", "1")
+        await say(CALENDAR_CHANNEL, embed=discord.Embed(
+            title="The storm breaks", colour=0x7B3FE4,
+            description=f"{sky}\n\n**Anyone may play a scene in it this week.** Those who do choose one thing "
+                        "it changes for good."))
+    last = (monday - timedelta(days=7)).isoformat()
+    by = store.get(f"weatherby:{last}")
+    if by and not store.get(f"weatherover:{last}"):
+        store.put(f"weatherover:{last}", "1")
+        await say(CALENDAR_CHANNEL, allowed_mentions=discord.AllowedMentions(users=True), content=(
+            f"<@{by}> **The storm has passed. Agree with those who were there what it changed for good, then "
+            "run `/chronicle` with `update` set to True.**"))
 
 
 def season_embed(s, moved):
@@ -2477,9 +2688,9 @@ def record_use(c, member, j, target=None, what=""):
         store.add_master_use(member.id, j.name, season_now(c).number, target, what)
 
 
-async def unwritten_autocomplete(interaction: discord.Interaction, current: str):
+async def effect_job_autocomplete(interaction: discord.Interaction, current: str):
     cur = current.lower()
-    return [app_commands.Choice(name=n, value=n) for n in season.UNWRITTEN_JOBS if cur in n.lower()]
+    return [app_commands.Choice(name=n, value=n) for n in season.CHOSEN_POKEMON_JOBS if cur in n.lower()]
 
 
 async def effect_what_autocomplete(interaction: discord.Interaction, current: str):
@@ -2495,12 +2706,12 @@ async def effect_what_autocomplete(interaction: discord.Interaction, current: st
     return [app_commands.Choice(name=n, value=n) for n in hits[:25]]
 
 
-@tree.command(name="effect", description="Smuggler, Ranger or Rancher Master: use your effect", guild=GUILD)
+@tree.command(name="effect", description="Ranger or Rancher Master: use your effect", guild=GUILD)
 @app_commands.describe(job="Which Job's Master effect",
-                       what="The back way, the wild Pokémon you name, or the Pokémon you breed",
+                       what="The wild Pokémon you name, or the Pokémon you breed",
                        trainer="Ranger and Rancher: the Trainer in the scene with you",
                        owner="Rancher: who owns the Pokémon you are breeding")
-@app_commands.autocomplete(job=unwritten_autocomplete, what=effect_what_autocomplete)
+@app_commands.autocomplete(job=effect_job_autocomplete, what=effect_what_autocomplete)
 async def effect_cmd(interaction: discord.Interaction, job: str,
                      what: app_commands.Range[str, 3, 200], trainer: discord.Member = None,
                      owner: discord.Member = None):
@@ -2512,24 +2723,23 @@ async def effect_cmd(interaction: discord.Interaction, job: str,
             "I can't read the Job list from the Character Sheet right now. Try again in a few minutes.",
             ephemeral=True)
     j = data.job(job)
-    if not j or j.name not in season.UNWRITTEN_JOBS:
+    if not j or j.name not in season.CHOSEN_POKEMON_JOBS:
         return await interaction.response.send_message(
-            "This is for the " + ", ".join(season.UNWRITTEN_JOBS) + ". The others go through "
-            "`/chronicle` or `/board`.", ephemeral=True)
+            "This is for the " + " and the ".join(season.CHOSEN_POKEMON_JOBS) + ". The others go "
+            "through `/chronicle`, `/board`, `/book`, `/heist` or `/disguise`.", ephemeral=True)
     if trainer and (trainer.bot or trainer.id == me.id):
         return await interaction.response.send_message("Name another player's Trainer.", ephemeral=True)
-    target = trainer.id if trainer and j.name != "Smuggler" else None
+    target = trainer.id if trainer else None
     what, block = what.strip(), ""
-    if j.name in season.CHOSEN_POKEMON_JOBS:
-        if not BOARD_CHANNEL:
-            block = "The Board channel is not set up yet. Ask a member of staff."
-        else:
-            try:
-                found, block = await asyncio.to_thread(dexsheet.find, j.name, what)
-                what = found[0] if found else what
-            except Exception:
-                log.exception("could not read the species list")
-                block = "I can't read the list of Pokémon right now. Try again in a few minutes."
+    if not BOARD_CHANNEL:
+        block = "The Board channel is not set up yet. Ask a member of staff."
+    else:
+        try:
+            found, block = await asyncio.to_thread(dexsheet.find, j.name, what)
+            what = found[0] if found else what
+        except Exception:
+            log.exception("could not read the species list")
+            block = "I can't read the list of Pokémon right now. Try again in a few minutes."
     block = block or effect_block(c, me, data, j.name, what, target)
     if not block and j.name == "Rancher" and (not owner or owner.bot):
         block = "Name who owns the Pokémon you are breeding, under `owner`. They have to agree."
@@ -2547,7 +2757,7 @@ async def effect_cmd(interaction: discord.Interaction, job: str,
 
 
 def effect_block(c, me, data, job, what, target):
-    """Why this Smuggler, Ranger or Rancher can't use their effect like this now, or ''."""
+    """Why this Ranger or Rancher can't use their effect like this now, or ''."""
     j, number = data.job(job), season_now(c).number
     # One wild Pokémon a Season for each Ranger, however many Trainers meet it.
     named = store.master_uses(me.id, j.name, number) if j.name == "Ranger" and not exempt(c, me) else []
@@ -2588,10 +2798,7 @@ async def use_effect(c, me, data, job, what, target):
         return (f"Noted: **{what}** for <@{target}>. I've told them on the Board, and the Contest Bot "
                 "will offer it when they spend a Wandering Encounter.")
     record_use(c, me, j, None, what)
-    return f"Noted: **{what}**. " + (
-        "Play a scene there with a Trainer, then run this again and name them." if j.name == "Ranger" else
-        "Anyone you tell in a scene may use it until the end of the Season, and no Job can say they were "
-        "seen on it.")
+    return f"Noted: **{what}**. Play a scene there with a Trainer, then run this again and name them."
 
 
 # ---------- Landmarks ----------
@@ -2932,6 +3139,7 @@ async def tick():
         await daily_post(c, now)
         await season_step(c, now)
         await weather_step(c, now)
+        await secrets_step(c, now)
         await chronicle_all(c, now.astimezone(timezone.utc))
         last = store.get("last_backup")
         if not last or datetime.now(timezone.utc) - datetime.fromisoformat(last) > timedelta(days=7):

@@ -84,6 +84,9 @@ CREATE TABLE IF NOT EXISTS books(
   winner INTEGER, channel_id INTEGER, message_id INTEGER, at TEXT);
 CREATE TABLE IF NOT EXISTS bets(
   book_id INTEGER, user_id INTEGER, pick INTEGER, forfeit TEXT, PRIMARY KEY(book_id, user_id));
+CREATE TABLE IF NOT EXISTS secrets(
+  id INTEGER PRIMARY KEY, kind TEXT, author INTEGER, wearer INTEGER, what TEXT, about TEXT,
+  season INTEGER, status TEXT DEFAULT 'open', channel_id INTEGER, message_id INTEGER, at TEXT);
 CREATE TABLE IF NOT EXISTS landmark_agreed(
   landmark_id INTEGER, user_id INTEGER, PRIMARY KEY(landmark_id, user_id));
 """
@@ -667,6 +670,41 @@ class Store:
     def bets(self, bid):
         return self.db.execute("SELECT * FROM bets WHERE book_id=? ORDER BY rowid", (bid,)).fetchall()
 
+    # Secrets the Board keeps: a Smuggler's heist, or the Trainer inside a Costumer's disguise
+    def add_secret(self, kind, author, what, about, season, wearer=None):
+        cur = self.db.execute(
+            "INSERT INTO secrets(kind,author,wearer,what,about,season,at) VALUES(?,?,?,?,?,?,?)",
+            (kind, author, wearer, what, about, season, now_iso()))
+        self.db.commit()
+        return cur.lastrowid
+
+    def drop_secret(self, sid):
+        self.db.execute("DELETE FROM secrets WHERE id=?", (sid,))
+        self.db.commit()
+
+    def set_secret_message(self, sid, channel_id, message_id):
+        self.db.execute("UPDATE secrets SET channel_id=?, message_id=? WHERE id=?",
+                        (channel_id, message_id, sid))
+        self.db.commit()
+
+    def secret(self, sid):
+        return self.db.execute("SELECT * FROM secrets WHERE id=?", (sid,)).fetchone()
+
+    def open_secret(self, kind, user):
+        """The open one this player made or wears, or None."""
+        return self.db.execute(
+            "SELECT * FROM secrets WHERE kind=? AND status='open' AND (author=? OR wearer=?) ORDER BY id",
+            (kind, user, user)).fetchone()
+
+    def open_secrets(self, before):
+        """Secrets still open from a Season earlier than this one."""
+        return self.db.execute("SELECT * FROM secrets WHERE status='open' AND season<? ORDER BY id",
+                               (before,)).fetchall()
+
+    def end_secret(self, sid):
+        self.db.execute("UPDATE secrets SET status='out' WHERE id=?", (sid,))
+        self.db.commit()
+
     # Landmarks
     def add_landmark(self, name, region, what, proposer, season, stage, own_terms=False):
         cur = self.db.execute(
@@ -779,6 +817,8 @@ class Store:
         d.execute("DELETE FROM master_uses WHERE user_id=?", (user,))
         d.execute("DELETE FROM landmark_claims WHERE claimant=? AND passed=0", (user,))
         d.execute("DELETE FROM asks WHERE author=? AND status='open'", (user,))
+        d.execute("UPDATE secrets SET status='dropped' WHERE status='open' AND (author=? OR wearer=?)",
+                  (user, user))
         d.execute("DELETE FROM bets WHERE user_id=? AND book_id IN "
                   "(SELECT id FROM books WHERE winner IS NULL)", (user,))
         d.execute("INSERT INTO resets VALUES(?,?,?,?)", (user, by, n, now_iso()))
