@@ -583,6 +583,9 @@ class Store:
             "SELECT * FROM debts WHERE status='owed' AND "
             "((fixer=? AND handed_to IS NULL) OR handed_to=?) ORDER BY id", (user, user)).fetchall()
 
+    def open_debts(self):
+        return self.db.execute("SELECT * FROM debts WHERE status='owed' ORDER BY id").fetchall()
+
     def debts_owed_by(self, user):
         return self.db.execute(
             "SELECT * FROM debts WHERE status='owed' AND debtor=? ORDER BY id", (user,)).fetchall()

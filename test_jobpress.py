@@ -91,6 +91,12 @@ class Interaction:
         return self.response.sent[-1] if self.response.sent else ""
 
 
+def owed(view):
+    """The menu a card still owes. Under it the card also carries the Job's buttons, always."""
+    return next((x for x in view.children if isinstance(
+        x, (bot.BiomeSelect, bot.ShrineSelect, bot.TellSelect, bot.JobTellSelect))), None)
+
+
 LADDER = [(6, "Familiar Face"), (12, "Islander"), (24, "Household Name"),
           (48, "Pride of the Island"), (96, "Rivienne's Own")]
 
@@ -419,7 +425,7 @@ def test_viewing_an_unset_innkeeper_offers_the_menu_again():
     s.clear_job(CRAIG)
     run_job(User(CRAIG), job="Innkeeper")
     i = run_job(User(CRAIG))                     # plain /job, viewing
-    assert i.response.view is not None, "the menu did not come back"
+    assert owed(i.response.view) is not None, "the menu did not come back"
 
 
 def test_picking_from_the_menu_sets_the_biome():
@@ -441,7 +447,7 @@ def test_a_set_innkeeper_gets_no_menu():
     s.clear_job(CRAIG)
     run_job(User(CRAIG), job="Innkeeper", biome="Marsh")
     i = run_job(User(CRAIG))
-    assert i.response.view is None
+    assert owed(i.response.view) is None
 
 
 def test_other_jobs_never_get_a_menu():
@@ -449,7 +455,7 @@ def test_other_jobs_never_get_a_menu():
     for name in ("Writer", "Ranger", "Coastguard", "Builder"):
         s.clear_job(CRAIG)
         i = run_job(User(CRAIG), job=name)
-        assert i.response.view is None, name
+        assert owed(i.response.view) is None, name
 
 
 def test_menu_refuses_someone_elses_card():
@@ -668,7 +674,7 @@ def test_no_tell_at_novice():
     s = setup()
     warden_at_rank(s, "Thunder", 3)
     i = run_job(User(CRAIG))
-    assert i.response.view is None, "a tell was offered at Novice"
+    assert owed(i.response.view) is None, "a tell was offered at Novice"
     f = {x.name: x.value for x in i.response.embed.fields}
     assert "None yet" in f["Your tells at the Thunder Shrine"]
 
@@ -683,7 +689,7 @@ def test_one_tell_at_tender_and_a_second_at_elder():
     p = Interaction(User(CRAIG)); asyncio.run(sel.callback(p))
     assert [t["tell_id"] for t in s.tells(CRAIG, "Thunder")] == ["T2"]
     # at Tender the pick is done, so no further menu
-    assert p.response.edited["view"] is None
+    assert owed(p.response.edited["view"]) is None
     # on to Elder
     warden_at_rank(s, "Thunder", 0)
     for n in range(24):
@@ -700,7 +706,7 @@ def test_a_pending_tell_waits_rather_than_being_lost():
     run_job(User(CRAIG))                    # offered, not taken
     assert s.tells(CRAIG, "Ice") == []
     i = run_job(User(CRAIG))                # comes back later
-    assert i.response.view is not None
+    assert owed(i.response.view) is not None
     f = {x.name: x.value for x in i.response.embed.fields}
     assert "1 to pick" in f["Your tells at the Ice Shrine"]
 
@@ -903,7 +909,7 @@ def job_at(s, job, scenes, base=5000, user=CRAIG):
 def test_job_tell_offered_at_rank_two_not_before():
     s = setup()
     job_at(s, "Writer", 7)
-    assert run_job(User(CRAIG)).response.view is None
+    assert owed(run_job(User(CRAIG)).response.view) is None
     press(claim(s, thread=5100), User(5100))
     i = run_job(User(CRAIG))
     sel = i.response.view.children[0]
@@ -919,7 +925,7 @@ def test_job_tell_pick_then_a_second_at_master():
     sel._values = ["WRI2"]
     p = Interaction(User(CRAIG)); asyncio.run(sel.callback(p))
     assert [t["tell_id"] for t in s.tells(CRAIG, job="Writer")] == ["WRI2"]
-    assert p.response.edited["view"] is None
+    assert owed(p.response.edited["view"]) is None
     job_at(s, "Writer", 24, base=6000)
     sel2 = run_job(User(CRAIG)).response.view.children[0]
     assert "WRI2" not in [o.value for o in sel2.options] and len(sel2.options) == 3

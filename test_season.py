@@ -377,7 +377,7 @@ def test_an_update_adds_to_a_case_without_using_it_again():
     kind = "Officer - Inspector"
     assert "not used" in call(bot.chronicle_cmd, User(CRAIG), kind=kind, entry="Nell did it.", update=True).said()
     confirm(call(bot.chronicle_cmd, User(CRAIG), kind=kind, entry="The trophy is gone."))
-    assert "`update`" in call(bot.chronicle_cmd, User(CRAIG), kind=kind, entry="Nell did it.").said()
+    assert "add to my entry" in call(bot.chronicle_cmd, User(CRAIG), kind=kind, entry="Nell did it.").said()
     confirm(call(bot.chronicle_cmd, User(CRAIG), kind=kind, entry="Nell did it.", update=True))
     assert any("Officer - Inspector (update)" in x for x in said)
     assert len(s.master_uses(CRAIG)) == 1
@@ -401,7 +401,7 @@ def test_a_house_goes_on_the_map_and_never_falls_quiet():
     s = setup()
     master(s, CRAIG, "Innkeeper")
     kind = "Innkeeper - Host"
-    assert "`place`" in call(bot.chronicle_cmd, User(CRAIG), kind=kind, entry="Come in, all of you.").said()
+    assert "fill in its name" in call(bot.chronicle_cmd, User(CRAIG), kind=kind, entry="Come in, all of you.").said()
     confirm(call(bot.chronicle_cmd, User(CRAIG), kind=kind, entry="Come in, all of you.",
                  place="The Lamplighter", region="Aurelle"))
     assert "once ever" in call(bot.chronicle_cmd, User(CRAIG), kind=kind, entry="Another house.",
@@ -427,9 +427,9 @@ def test_the_ranger_and_rancher_effects():
     def use(job, what, trainer=None, **kw):
         return call(bot.effect_cmd, User(CRAIG), job=job, what=what, trainer=trainer, **kw).said()
 
-    assert "`/heist`" in use("Smuggler", "Under the sea wall")
+    assert "`/job`" in use("Smuggler", "Under the sea wall")
     assert "one Trainer" in use("Rancher", "Growlithe")
-    assert "`owner`" in use("Rancher", "Growlithe", User(NELL))
+    assert "Name who owns" in use("Rancher", "Growlithe", User(NELL))
     assert "Noted" in use("Rancher", "Growlithe", User(NELL), owner=User(CRAIG))
     assert "this Season" in use("Rancher", "Growlithe", User(NELL), owner=User(CRAIG))
     assert "Noted" in use("Ranger", "Ursaring")
@@ -561,9 +561,9 @@ def test_a_gathering_earns_stamps_for_a_week():
     s = setup()
     master(s, CRAIG, "Caller")
     kw = dict(kind="Caller - Herald", entry="All welcome.")
-    assert "`place`" in call(bot.chronicle_cmd, User(CRAIG), **kw).said()
+    assert "Give your gathering a name" in call(bot.chronicle_cmd, User(CRAIG), **kw).said()
     confirm(call(bot.chronicle_cmd, User(CRAIG), place="The Lantern Supper", **kw))
-    assert any("Gathering: The Lantern Supper" in x and "/stamp" in x for x in said)
+    assert any("Gathering: The Lantern Supper" in x and "/scene" in x for x in said)
     o = s.db.execute("SELECT * FROM occasions").fetchone()
     assert "The Lantern Supper" in tuple(o)
     ends = next(x for x in tuple(o) if isinstance(x, str) and x[:2] == "20" and x > datetime.now(timezone.utc).isoformat())
@@ -575,7 +575,7 @@ def test_a_wreck_goes_on_the_map():
     s = setup()
     master(s, CRAIG, "Coastguard")
     kw = dict(kind="Coastguard - Captain", entry="She went down in the fog.")
-    assert "`place`" in call(bot.chronicle_cmd, User(CRAIG), **kw).said()
+    assert "fill in its name" in call(bot.chronicle_cmd, User(CRAIG), **kw).said()
     confirm(call(bot.chronicle_cmd, User(CRAIG), place="The Marrow", region="Saltreach", **kw))
     assert stage(s, "The Marrow") == season.MAPPED
 
@@ -610,7 +610,7 @@ def test_effects_that_end_later_take_an_update():
         kw = dict(kind=kind, entry="A line about what happened.")
         assert "not used your" in call(bot.chronicle_cmd, User(CRAIG), update=True, **kw).said()
         s.add_master_use(CRAIG, job, 1)
-        assert "`update` set to True" in call(bot.chronicle_cmd, User(CRAIG), place="Hall", **kw).said()
+        assert "add to my entry" in call(bot.chronicle_cmd, User(CRAIG), place="Hall", **kw).said()
         assert call(bot.chronicle_cmd, User(CRAIG), update=True, **kw).response.view
 
 
@@ -630,9 +630,9 @@ def test_a_storm_from_claim_to_aftermath():
     master(s, CRAIG, "Skywatcher")
     master(s, NELL, "Skywatcher")
     kw = dict(kind="Skywatcher - Stormcaller", post="Red fog.")
-    assert "`region`" in call(bot.board_cmd, User(CRAIG), week="2027-01-11", **kw).said()
+    assert "sub-region" in call(bot.board_cmd, User(CRAIG), week="2027-01-11", **kw).said()
     kw["region"] = "Longfall"
-    assert "`week`" in call(bot.board_cmd, User(CRAIG), week=FIRST, **kw).said()      # already begun
+    assert "Pick the week" in call(bot.board_cmd, User(CRAIG), week=FIRST, **kw).said()      # already begun
     assert "`/board` first" in call(bot.chronicle_cmd, User(CRAIG), kind=kw["kind"],
                                     entry="The bridge is gone.").said()
     assert "Posted" in call(bot.board_cmd, User(CRAIG), week="2027-01-11", **kw).said()
@@ -678,10 +678,10 @@ def test_a_fixer_calls_in_debts():
     s = setup()
     master(s, CRAIG, "Fixer")
     kw = dict(kind="Fixer - Patron", post="Find my brother.")
-    assert "`trainer`" in call(bot.board_cmd, User(CRAIG), **kw).said()
+    assert "Name the Trainer" in call(bot.board_cmd, User(CRAIG), **kw).said()
     s.add_debt(CRAIG, FINN, "a boat")
     i = call(bot.board_cmd, User(CRAIG), trainer=User(NELL), **kw)
-    assert "Posted" in i.said() and "/debt repaid" in i.said()
+    assert "Posted" in i.said() and "It was repaid" in i.said()
     assert any("<@3> **Play a part in this job" in x for x in said), said
     assert sorted(d["debtor"] for d in s.debts_held(CRAIG)) == [NELL, FINN]
 
@@ -715,7 +715,7 @@ def pull(user, what="The Longfall bell"):
 def test_a_heist_is_unsigned_until_the_smuggler_is_caught():
     def run(s, shown):
         master(s, CRAIG, "Smuggler")
-        assert "/heist pull" in call(bot.board_cmd, User(CRAIG), kind="Smuggler - Free Trader",
+        assert "Start it from `/job`" in call(bot.board_cmd, User(CRAIG), kind="Smuggler - Free Trader",
                                      post="I took it").said()
         assert "once you are" in pull(NELL)
         assert not s.open_secret("heist", NELL) and pull(CRAIG) == ""        # the reply comes as a private follow-up
@@ -794,7 +794,7 @@ def test_a_disguise_is_secret_until_it_is_found_out():
         real, sent = bot.dm, []
         try:
             master(s, CRAIG, "Costumer")
-            assert "/disguise make" in call(bot.board_cmd, User(CRAIG), kind="Costumer - Designer",
+            assert "Start it from `/job`" in call(bot.board_cmd, User(CRAIG), kind="Costumer - Designer",
                                             post="It is Nell").said()
             assert "privately" in dress(sent)
             assert sent[-1][0] == NELL and not said and not s.master_uses(CRAIG)
@@ -852,7 +852,7 @@ def test_a_book_from_open_to_forfeits():
 
 def book_from_open_to_forfeits(s, shown):
     master(s, CRAIG, "Bookmaker")
-    assert "/book open" in call(bot.board_cmd, User(CRAIG), kind="Bookmaker - Banker", post="Odds here").said()
+    assert "Open your book from `/job`" in call(bot.board_cmd, User(CRAIG), kind="Bookmaker - Banker", post="Odds here").said()
     kw = dict(question="Who wins the next Contest?", outcome1="Nell, 2 to 1", outcome2="Finn, 5 to 1")
     assert "once you are" in call(bot.book_open, User(NELL), **kw).said()
     assert "open" in call(bot.book_open, User(CRAIG), **kw).said()
