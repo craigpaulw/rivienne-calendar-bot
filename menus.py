@@ -486,12 +486,16 @@ def entry_form(kind, update=False):
             boxes.insert(0, Box("place", "Which Landmark?", "list",
                                 options=[(lm["name"], lm["name"]) for lm in due][:LIST_MAX]))
         # The first Trainer named is the one the effect is about, so that one has its own box.
-        about = j and not update and (season.effect_limit(j.effect) == "trainer" or job in ("Artist", "Mystic"))
+        about = j and not update and (season.effect_limit(j.effect) == "trainer" or job == "Mystic")
         if about:
-            boxes.append(Box("about", {"Mystic": "Whose fear is it?", "Artist": "Who sat for you?"}.get(
-                job, "Which Trainer is it about?"), "people", hint="I ask them to agree first."))
-        boxes.append(Box("others", "Anyone else it names" if about else "Anyone it names", "people",
-                         required=False, most=2 if about else 3))
+            boxes.append(Box("about", "Whose fear is it?" if job == "Mystic" else "Which Trainer is it about?",
+                             "people", hint="I ask them to agree first."))
+        if job == "Artist":
+            boxes.append(Box("others", "Whose Trainer or Pokémon is it about?", "people", required=False, most=3,
+                             hint="Leave empty if nobody's. They choose what it reveals, and have to agree."))
+        else:
+            boxes.append(Box("others", "Anyone else it names" if about else "Anyone it names", "people",
+                             required=False, most=2 if about else 3))
         if not update and (job == "Caller" or job in season.HALL_JOBS or job in season.PLACE_JOBS):
             boxes.append(Box("place", "The gathering's name" if job == "Caller" else
                              f"Which hall or square is your {season.HALL_JOBS[job]} in?" if job in season.HALL_JOBS

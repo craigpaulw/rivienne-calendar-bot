@@ -1130,9 +1130,9 @@ async def profile_cmd(interaction: discord.Interaction, player: discord.Member =
         emb.add_field(name="Tells", value="\n".join(mine)[:1024], inline=False)
 
     emb.add_field(name="Rivals", value=rival_lines(who.id)[:1024], inline=False)
-    hung = store.master_uses(job="Artist", target=who.id)
+    hung = store.art_of(who.id)
     if hung:
-        emb.add_field(name="Portraits", value="\n".join(
+        emb.add_field(name="Works of art", value="\n".join(
             f"- {u['what']}" for u in hung[::-1])[:1024], inline=False)
     emb.add_field(name="Awards", value=award_line(who.id)[:1024], inline=False)
     emb.add_field(name="Keepsakes", value=keepsake_line(who.id)[:1024], inline=False)
@@ -1767,8 +1767,6 @@ def entry_rules(member, kind, entry, named, place, region, update):
             return "Give your gathering a name. I'll open it for a week when this is written."
         if j.name in season.HALL_JOBS and not place:
             return f"Say which hall or square your {season.HALL_JOBS[j.name]} is in."
-        if j.name == "Artist" and not named:
-            return "Name the Trainer who sat for you, or whose Pokémon did."
         if j.name in season.PLACE_JOBS:
             if not place or not where:
                 return (f"This puts your {season.PLACE_JOBS[j.name]} on the map, so fill in its name "
@@ -1780,9 +1778,13 @@ def entry_rules(member, kind, entry, named, place, region, update):
 
     def done_use():
         what = f"{place}: {entry}" if j.name in season.HALL_JOBS else (place or entry)
-        aimed = season.effect_limit(j.effect) == "trainer" or j.name == "Artist"
-        if j.name in season.HALL_JOBS and exempt(c, member):      # an NPC's stays in the hall too
-            store.add_master_use(member.id, j.name, season_now(c).number, target if aimed else None, what)
+        aimed = season.effect_limit(j.effect) == "trainer"
+        if j.name == "Artist" or (j.name in season.HALL_JOBS and exempt(c, member)):
+            # A Contest Master's NPC leaves theirs in the hall too. A work of art can be about
+            # nobody, or about several Trainers, and goes on the profile of each.
+            about = list(dict.fromkeys(named)) if j.name == "Artist" else []
+            store.add_master_use(member.id, j.name, season_now(c).number, about[0] if about else None,
+                                 what, also=about[1:])
         else:
             record_use(c, member, j, target if aimed else None, what)
         if j.name == "Caller":

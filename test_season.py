@@ -580,26 +580,44 @@ def test_a_wreck_goes_on_the_map():
     assert stage(s, "The Marrow") == season.MAPPED
 
 
-def test_features_and_portraits_stay_in_the_halls():
+def test_works_of_art_stay_in_the_halls():
     s = setup()
     master(s, CRAIG, "Artist")
-    kw = dict(kind="Artist - Laureate", entry="Mid-laugh, one glove off.", place="Longfall hall")
-    assert "sat for you" in call(bot.chronicle_cmd, User(CRAIG), **kw).said()
-    confirm(call(bot.chronicle_cmd, User(CRAIG), named1=User(NELL), **kw))
-    answer(1, NELL)
+    kw = dict(kind="Artist - Laureate", entry="Mid-laugh, one glove off.")
+    assert "hall or square your work of art" in call(bot.chronicle_cmd, User(CRAIG), **kw).said()
+    kw["place"] = "Longfall hall"
+    confirm(call(bot.chronicle_cmd, User(CRAIG), named1=User(NELL), named2=User(FINN), **kw))
     line = "Longfall hall: Mid-laugh, one glove off."
 
-    def portraits():
-        emb = call(bot.profile_cmd, User(CRAIG), player=User(NELL)).response.embed
-        return next((f.value for f in emb.fields if f.name == "Portraits"), "")
+    def art(who):
+        emb = call(bot.profile_cmd, User(CRAIG), player=User(who)).response.embed
+        return next((f.value for f in emb.fields if f.name == "Works of art"), "")
 
-    assert line in portraits()
-    assert line in call(bot.landmark_list, User(FINN)).response.embed.description
+    answer(1, NELL)
+    assert not s.master_uses(CRAIG)                  # everyone it is about agrees first
+    answer(1, FINN)
+    assert line in art(NELL) and line in art(FINN) and not art(CRAIG)
+    hung = call(bot.landmark_list, User(FINN)).response.embed.description
+    assert hung.count(line) == 1
+    assert "already used" in call(bot.chronicle_cmd, User(CRAIG), **kw).said()
     s.reset_user(CRAIG, MASTER)                      # the artist retires; the work stays up
-    assert line in portraits() and not s.master_uses(CRAIG)
-    s.reset_user(NELL, MASTER)                       # a new Trainer never sat for it
-    assert not portraits()
+    assert line in art(NELL) and not s.master_uses(CRAIG)
+    s.reset_user(NELL, MASTER)                       # a new Trainer was never in it
+    s.reset_user(FINN, MASTER)
+    assert not art(NELL) and not art(FINN)
     assert line in call(bot.landmark_list, User(FINN)).response.embed.description
+
+
+def test_a_work_of_art_can_be_about_nobody():
+    s = setup()
+    master(s, CRAIG, "Artist")
+    i = call(bot.chronicle_cmd, User(CRAIG), kind="Artist - Laureate", place="The Rows",
+             entry="The night the bridge fell.")
+    assert "agree" not in i.said()                   # nobody to ask, so it goes straight in
+    confirm(i)
+    assert [u["target"] for u in s.master_uses(CRAIG, "Artist")] == [None]
+    assert "The Rows: The night the bridge fell." in call(
+        bot.landmark_list, User(FINN)).response.embed.description
 
 
 def test_effects_that_end_later_take_an_update():
