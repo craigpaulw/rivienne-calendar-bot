@@ -92,8 +92,8 @@ def trainer_for(user_id):
 
 
 def job_thresholds(c, user_id, j, row=None, shrine=None):
-    """(rank 2, Master) for this player in this Job. 8 and 24 by default, from Bot settings.
-    A Homegrown with Settled In (Class Level 3) reaches them at 6 and 18 in Jobs in their
+    """(rank 2, Master) for this player in this Job. 8 and 32 by default, from Bot settings.
+    A Homegrown with Settled In (Class Level 3) reaches them at 6 and 24 in Jobs in their
     declared home region. The class, level and region come from the Bot Roster."""
     base = (setting_int(c, "job rank 2 scenes", logic.JOB_RANK2),
             setting_int(c, "job master scenes", logic.JOB_RANK3))
