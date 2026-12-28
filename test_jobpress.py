@@ -685,7 +685,7 @@ def test_one_tell_at_tender_and_a_second_at_elder():
     warden_at_rank(s, "Thunder", 8)
     i = run_job(User(CRAIG))
     sel = i.response.view.children[0]
-    assert len(sel.options) == 4
+    assert len(sel.options) == 5                 # the shrine's four, then "Write my own"
     sel._values = ["T2"]
     p = Interaction(User(CRAIG)); asyncio.run(sel.callback(p))
     assert [t["tell_id"] for t in s.tells(CRAIG, "Thunder")] == ["T2"]
@@ -697,7 +697,7 @@ def test_one_tell_at_tender_and_a_second_at_elder():
         press(claim(s, thread=3000 + n, job="Shrinewarden", shrine="Thunder"), User(3000 + n))
     i2 = run_job(User(CRAIG))
     sel2 = i2.response.view.children[0]
-    assert len(sel2.options) == 3, "the tell already taken was offered again"
+    assert len(sel2.options) == 4, "the tell already taken was offered again"
     assert "T2" not in [o.value for o in sel2.options]
 
 
@@ -724,7 +724,7 @@ def test_tells_are_per_shrine():
         press(claim(s, thread=4000 + n, job="Shrinewarden", shrine="Sea"), User(4000 + n))
     i2 = run_job(User(CRAIG))
     sel2 = i2.response.view.children[0]
-    assert {o.value for o in sel2.options} == {"S1", "S2", "S3", "S4"}
+    assert {o.value for o in sel2.options} == {"S1", "S2", "S3", "S4", bot.OWN_TELL}
 
 
 def test_a_stale_tell_menu_cannot_be_used_after_switching():
@@ -914,7 +914,7 @@ def test_job_tell_offered_at_rank_two_not_before():
     press(claim(s, thread=5100), User(5100))
     i = run_job(User(CRAIG))
     sel = i.response.view.children[0]
-    assert [o.value for o in sel.options] == ["WRI1", "WRI2", "WRI3", "WRI4"]
+    assert [o.value for o in sel.options] == ["WRI1", "WRI2", "WRI3", "WRI4", bot.OWN_TELL]
     f = fields(i.response.embed)
     assert "1 to pick" in f["Your tells"]
 
@@ -929,7 +929,7 @@ def test_job_tell_pick_then_a_second_at_master():
     assert p.response.edited["view"] is None
     job_at(s, "Writer", 32, base=6000)
     sel2 = run_job(User(CRAIG)).response.view.children[0]
-    assert "WRI2" not in [o.value for o in sel2.options] and len(sel2.options) == 3
+    assert "WRI2" not in [o.value for o in sel2.options] and len(sel2.options) == 4
 
 
 def test_a_job_tell_cannot_be_taken_early():
@@ -1089,7 +1089,8 @@ def test_board_takes_the_board_jobs_only():
             s.add_job_scene(CRAIG, job, NELL, f"{n}-{k}", 9000 + n * 100 + k)
     bot.BOARD_CHANNEL = 31
     bot.say = board_say
-    for kind, more in (("Skywatcher - Stormcaller", dict(week="2027-01-11", region="Longfall")),
+    for kind, more in (("Skywatcher - Stormcaller", dict(
+            week="2027-01-11", region="Longfall", weather="A heatwave")),
                        ("Fixer - Patron", dict(trainer=User(NELL)))):
         said.clear()
         i = run_board(User(CRAIG), kind, **more)
