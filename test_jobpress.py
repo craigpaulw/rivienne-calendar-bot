@@ -50,10 +50,15 @@ class Resp:
         self.view = None
         self.embed = None
 
+    def is_done(self):
+        return self.deferred or bool(self.sent)
+
     async def defer(self, **kw):
+        assert not self.is_done(), "Discord takes one answer, and the rest as follow-ups"
         self.deferred = True
 
     async def send_message(self, content=None, view=None, embed=None, **kw):
+        assert not self.is_done(), "Discord takes one answer, and the rest as follow-ups"
         self.sent.append(content or "")
         self.view = view
         self.embed = embed
@@ -67,8 +72,9 @@ class Followup:
     def __init__(self):
         self.sent = []
 
-    async def send(self, text, **kw):
+    async def send(self, text, view=None, **kw):
         self.sent.append(text)
+        self.view = view
 
 
 class Interaction:
@@ -773,7 +779,7 @@ def test_entry_types_come_from_the_sheet():
     setup()
     kinds = bot.entry_types()
     assert kinds[:2] == ["Landmark (founders)", "Master Contest win"]
-    assert len(kinds) == 19, kinds
+    assert len(kinds) == 21, kinds
     assert "Writer - Biographer" in kinds
     assert not any(k.startswith("Rancher") for k in kinds)
 
@@ -787,7 +793,7 @@ def test_entry_types_fall_back_when_the_sheet_is_unreachable():
 
     bot.jobsheet = Broken()
     kinds = bot.entry_types()
-    assert len(kinds) == 19, kinds
+    assert len(kinds) == 21, kinds
     assert "Writer - Biographer" in kinds
     # and the safety net is exactly what the sheet would give
     setup()
@@ -809,18 +815,12 @@ def test_chronicle_rejects_a_kind_not_on_the_list():
 
 def test_chronicle_accepts_a_kind_from_the_sheet():
     s = setup()
-    job_at(s, "Writer", 32)
+    s.add_hap("Writer", CRAIG, "Hat day", "", "", 1, "", "over", {})
     i = Interaction(User(CRAIG))
     asyncio.run(bot.chronicle_cmd.callback(i, kind="writer - biographer",      # typed in lower case
                                            entry="a long enough line", named1=User(NELL)))
     assert "**Writer - Biographer**" in i.said(), i.said()     # normalised to the sheet's spelling
     assert i.response.view is not None
-
-
-def test_chronicle_rejects_a_board_only_job():
-    setup()
-    i = run_chronicle(User(CRAIG), "Fixer - Patron")
-    assert "not one of the Chronicle's entry kinds" in i.said(), i.said()
 
 
 # ---------- /profile ----------
@@ -1082,24 +1082,11 @@ def run_board(user, kind, post="A long enough notice", **more):
     return i
 
 
-def test_board_takes_the_board_jobs_only():
-    s = setup()
-    for n, job in enumerate(("Bookmaker", "Daredevil", "Fixer")):
-        for k in range(32):      # straight into the store: these Trainers are Masters already
-            s.add_job_scene(CRAIG, job, NELL, f"{n}-{k}", 9000 + n * 100 + k)
+def test_anybody_may_ask_for_a_scene():
+    setup()
     bot.BOARD_CHANNEL = 31
     bot.say = board_say
-    for kind, more in (("Daredevil - Record-holder", dict(
-            week="2027-01-11")),
-                       ("Fixer - Patron", dict(trainer=User(NELL)))):
-        said.clear()
-        i = run_board(User(CRAIG), kind, **more)
-        assert "Posted to the Board" in i.said(), (kind, i.said())
-    for kind in ("Ranger - Wayfinder", "Rancher - Yardmaster", "Musician - Bandleader",
-                 "Builder - Master Builder", "Writer - Biographer"):
-        i = run_board(User(CRAIG), kind)
-        assert "not one of the Board's post kinds" in i.said(), kind
-    for kind in ("Looking for", "Offering"):      # anybody may ask for a scene
+    for kind in bot.SCENE_POSTS:
         assert "Posted to the Board" in run_board(User(FINN), kind).said()
 
 

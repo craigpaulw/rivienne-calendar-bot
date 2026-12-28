@@ -84,8 +84,6 @@ ROWS = ([["", "", "", "", "", "", "", ""],
         + TELL_ROWS)
 
 # The four Jobs whose Master effect only posts to the Board, or writes nothing.
-NOT_IN_CHRONICLE = {"Bookmaker", "Fixer", "Ranger", "Rancher"}
-ON_THE_BOARD = {"Costumer", "Bookmaker", "Fixer", "Daredevil", "Smuggler"}
 
 
 def via_csv(rows):
@@ -187,15 +185,6 @@ def test_job_tells_found_in_any_column():
     assert len(jobs.parse(via_csv(rows)).job_tells("Fixer")) == 4
 
 
-def test_board_kinds():
-    d = jobs.parse(via_csv(ROWS))
-    kinds = d.board_kinds()
-    assert {k.split(" - ")[0] for k in kinds} == ON_THE_BOARD, kinds
-    assert "Fixer - Patron" in kinds
-    for name in ("Ranger", "Rancher"):
-        assert not d.job(name).board and not d.job(name).chronicle, name
-
-
 def test_no_retired_job_name_is_used():
     d = jobs.parse(via_csv(ROWS))
     for name in logic.RETIRED_JOBS:
@@ -285,73 +274,6 @@ def test_every_where_renders():
         if all(p in logic.BIOMES for p in parts):
             for p in parts:
                 assert logic.SUBREGION[p] in out, (j.name, p)
-
-
-def test_chronicle_kinds():
-    d = jobs.parse(via_csv(ROWS))
-    kinds = d.chronicle_kinds()
-    assert len(kinds) == 17, kinds
-    assert "Writer - Biographer" in kinds
-    assert "Innkeeper - Host" in kinds
-    assert "Gravekeeper - Undertaker" in kinds
-    for name in NOT_IN_CHRONICLE:
-        assert not any(k.startswith(name + " -") for k in kinds), name
-    # every kind is "Job - Master title", matching the sheet
-    for j in d.jobs:
-        assert (f"{j.name} - {j.master}" in kinds) == (j.name not in NOT_IN_CHRONICLE), j.name
-
-
-def test_renaming_a_master_title_follows():
-    """The whole point of reading the list: rename a Master title and the Chronicle follows."""
-    rows = [list(r) for r in ROWS]
-    for r in rows:
-        if r and r[0] == "Writer":
-            r[4] = "Biographer-in-Chief"
-    kinds = jobs.parse(via_csv(rows)).chronicle_kinds()
-    assert "Writer - Biographer-in-Chief" in kinds
-    assert "Writer - Biographer" not in kinds
-
-
-def test_flag_beats_the_effect_text():
-    """An explicit Yes/No wins over whatever the effect text happens to say."""
-    rows = [list(r) for r in ROWS]
-    for r in rows:
-        if r and r[0] == "Rancher":
-            r[5] = "you record it in the Chronicle"   # text says yes
-            r[7] = "No"                               # the column says no
-        if r and r[0] == "Writer":
-            r[5] = "Post it to the Board; it does not go in the Chronicle."
-            r[7] = "Yes"
-    kinds = jobs.parse(via_csv(rows)).chronicle_kinds()
-    assert not any(k.startswith("Rancher") for k in kinds)
-    assert "Writer - Biographer" in kinds
-
-
-def test_blank_flag_falls_back_to_the_text():
-    """A Job added without filling the column in still behaves sensibly."""
-    rows = [list(r) for r in ROWS]
-    for r in rows:
-        if r and r[0] == "Writer":
-            r[5], r[7] = "you publish an edition to the Chronicle", ""
-        if r and r[0] == "Costumer":
-            r[5], r[7] = "Post it to the Board; it does not go in the Chronicle.", ""
-        if r and r[0] == "Caller":
-            r[5], r[7] = "Nothing is written to the Chronicle.", ""
-        if r and r[0] == "Mystic":
-            r[5], r[7] = "you name the tune of the Season", ""   # no mention at all
-    kinds = jobs.parse(via_csv(rows)).chronicle_kinds()
-    assert "Writer - Biographer" in kinds
-    assert not any(k.startswith("Costumer") for k in kinds)
-    assert not any(k.startswith("Caller") for k in kinds)
-    assert not any(k.startswith("Mystic") for k in kinds)
-
-
-def test_writes_to_chronicle_helper():
-    assert jobs.writes_to_chronicle("you record it in the Chronicle") is True
-    assert jobs.writes_to_chronicle("Post it to the Board; it does not go in the Chronicle.") is False
-    assert jobs.writes_to_chronicle("Nothing is written to the Chronicle.") is False
-    assert jobs.writes_to_chronicle("you name the tune of the Season") is False
-    assert jobs.writes_to_chronicle("") is False
 
 
 def test_homegrown_thresholds_and_regions():

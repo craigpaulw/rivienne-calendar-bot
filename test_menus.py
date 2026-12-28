@@ -4,16 +4,14 @@ Every menu and form is also checked against Discord's own limits, since a menu o
 refused whole and the player sees only "interaction failed".
 """
 import asyncio
-from datetime import timedelta
 
 import discord
 
 import bot
-import logic
 import menus
 import season
 from test_jobpress import CRAIG, FINN, MASTER, NELL, Interaction, User, said
-from test_season import FIRST, found, master, setup as season_setup, stage
+from test_season import found, master, setup as season_setup, stage
 
 PIA = 6
 
@@ -83,7 +81,8 @@ class Press(Interaction):
     def labels(self):
         """Everything this menu offers, whether it shows as buttons or as a list."""
         out = {}
-        for x in (self.response.view.children if self.response.view else []):
+        view = self.response.view or getattr(self.followup, "view", None)
+        for x in (view.children if view else []):
             if isinstance(x, menus.Do):
                 out[x.label] = x.go
             elif isinstance(x, menus.PickOne):
@@ -311,93 +310,6 @@ def job_names():
     return [j.name for j in bot.jobsheet.get().jobs]
 
 
-def test_every_master_effect_opens_from_the_job_card():
-    """Each Job's Master gets a button that works, and it goes once the effect is used."""
-    names = job_names()
-    for name in names:
-        s = setup()
-        s.set_job(CRAIG, name)
-        if name == "Shrinewarden":
-            s.set_shrine(CRAIG, "Ice")
-            for k in range(logic.JOB_RANK3):
-                s.add_job_scene(CRAIG, name, 99, f"w{k}", 7000 + k, "Ice")
-        else:
-            master(s, CRAIG, name)
-        i = command("job", CRAIG)
-        label = next(x for x in i.labels() if x.startswith(name + ":"))
-        got = press_filled(i, label)
-        assert "Traceback" not in got.text() and got.text(), name
-        if got.response.view and any(getattr(x, "label", "") == "Add to the Chronicle"
-                                     for x in got.response.view.children):
-            continue           # shown for a last look; test_season covers what follows
-        assert any(w in got.text() for w in ("Posted", "Noted", "Asked", "gone", "open")), (name, got.text())
-
-
-SAMPLE = {"entry": "Two lines about what happened.", "place": "The Long Hall", "post": "Someone find my brother.",
-          "what": "Growlithe", "question": "Who takes the Season?", "outcome1": "Nell, 2 to 1",
-          "outcome2": "Finn, 3 to 1", "stranger": "Old Marrow", "about": "A pedlar nobody has met before."}
-
-
-def press_filled(i, label):
-    j = Press(i.user.id)
-    run(i.labels()[label](j))
-    if not j.form:
-        return j
-    answers = {}
-    for box, item in j.form.inputs:
-        if box.name == "what" and "wild" in box.label:
-            answers["what"] = "Ursaring"
-        elif box.kind == "people":
-            if box.required:
-                answers[box.name] = User(NELL)
-        elif box.kind == "list":
-            answers[box.name] = item.options[0].value
-        elif box.required:
-            answers[box.name] = SAMPLE[box.name]
-    return fill(j, **answers)
-
-
-def test_a_used_effect_leaves_the_card_and_can_be_added_to():
-    s = setup()
-    s.set_job(CRAIG, "Vigilante")
-    master(s, CRAIG, "Vigilante")
-    s.add_master_use(CRAIG, "Vigilante", 1, None, "The case")
-    i = command("job", CRAIG)
-    assert [x for x in i.labels() if x.startswith("Vigilante")] == ["Vigilante: add to my entry"]
-    i = press(command("chronicle", CRAIG), "Vigilante: add to my entry", entry="Nell closed the case at last.")
-    assert "(update)" in i.text()
-
-
-def test_a_heist_from_start_to_caught():
-    s = setup()
-    s.set_job(CRAIG, "Smuggler")
-    master(s, CRAIG, "Smuggler")
-    press(command("job", CRAIG), "Smuggler", what="The Longfall bell", place="the chapel")
-    assert s.open_secret("heist", CRAIG)
-    i = command("job", CRAIG)
-    assert not [x for x in i.labels() if x.startswith("Smuggler")]
-    press(i, "My heist is over", how="I put it back and owned up to it.")
-    assert not s.open_secret("heist", CRAIG)
-
-
-def test_a_book_is_opened_and_settled():
-    s = setup()
-    s.set_job(CRAIG, "Bookmaker")
-    master(s, CRAIG, "Bookmaker")
-    press(command("board", CRAIG), "Bookmaker", question="Who wins the Season?", outcome1="Nell", outcome2="Finn")
-    i = press(command("job", CRAIG), "Settle a book", happened="1|0")
-    assert "Closed" in i.text() and not s.open_books()
-
-
-def test_a_ranger_who_types_part_of_a_name_gets_a_list():
-    s = setup()
-    s.set_job(CRAIG, "Ranger")
-    master(s, CRAIG, "Ranger")
-    i = press(command("job", CRAIG), "Ranger", what="Snorlax")
-    assert "Which one" in i.text() and len(i.labels()) == 2
-    assert "Noted" in press(i, sorted(i.labels())[0]).text()
-
-
 def test_staff_can_use_any_effect_for_an_npc():
     setup()
     i = command("job", MASTER, staff=True)
@@ -444,15 +356,6 @@ def test_the_board_scene_posts():
     for label, title in (("I'm looking", "Looking for"), ("I'm offering", "Offering")):
         press(command("board", CRAIG), label, post="A quiet walk by the sea")
         assert title in said[-1]
-
-
-def test_a_big_week_from_the_board():
-    s = setup()
-    s.set_job(CRAIG, "Daredevil")
-    master(s, CRAIG, "Daredevil")
-    week = (season.date.fromisoformat(FIRST) + timedelta(days=7)).isoformat()
-    press(command("board", CRAIG), "Daredevil", post="It comes in off the sea.", week=week)
-    assert "off the sea" in s.get(f"bigweek:{week}")
 
 
 def test_rivals_from_asking_to_ending():

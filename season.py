@@ -15,14 +15,9 @@ STAGE_WORDS = {
     MAPPED: "Mapped", QUIET: "Mapped, but quiet", FORGOTTEN: "Forgotten"}
 ON_MAP = (MAPPED, QUIET)
 
-# Jobs whose Master effect puts a place on the map on its own terms, and the kind of place.
-PLACE_JOBS = {"Captain": "new place", "Gravekeeper": "place of rest",
-              "Innkeeper": "house", "Shrinewarden": "wayshrine"}
-
 # Jobs whose Master effect leaves something in a hall or square for good.
-HALL_JOBS = {"Builder": "feature", "Artist": "work of art"}
+HALL_JOBS = ("Builder", "Artist")
 
-GATHERING_DAYS = 7        # how long a Caller's gathering lasts, and earns Stamps
 WEEKS_AHEAD = 12          # how far ahead a Master can book a big week
 
 # Jobs whose Master effect fills a week. Only one runs at a time, so its Master books the week.
@@ -31,12 +26,6 @@ BIG_WEEK_JOBS = ("Caller", "Costumer", "Artist", "Musician", "Mystic", "Shrinewa
 
 # A Trainer can use only one of these a Season to choose the Pokémon they meet.
 CHOSEN_POKEMON_JOBS = ("Ranger", "Rancher")
-
-# Jobs whose Chronicle entry can have a later part: who came, what the crew found, who
-# broke the truce, how the scandal ended, who found the secret, who set the piece of music
-# straight, who was brought together, how the fear or wish was faced, who won the race. Adding one never uses the effect again.
-FOLLOW_UP_JOBS = ("Caller", "Captain", "Envoy", "Vigilante", "Builder", "Musician", "Matchmaker",
-                  "Mystic", "Daredevil")
 
 
 @dataclass
@@ -73,8 +62,8 @@ def big_weeks(today: date) -> list:
 
 def effect_limit(effect: str) -> str:
     """'ever', 'trainer' (once per Trainer, ever), 'season', 'other' (once every other
-    Season), 'season_trainer', or '' when the
-    effect text sets no limit. Read off the sheet, so a reworded Job follows it. Both 'Once per
+    Season), or 'season_trainer', or '' when the effect
+    text sets no limit. Read off the sheet, so a reworded Job follows it. Both 'Once per
     Season' and 'Once a Season' are read."""
     e = re.sub(r"[*,.]", " ", (effect or "").lower())
     e = re.sub(r"\s+", " ", e).strip()

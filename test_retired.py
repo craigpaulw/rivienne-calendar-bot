@@ -142,8 +142,10 @@ def test_the_command_names_the_trainer_and_retires_once():
     assert [c.name for c in names] == ["Delphine"]
     i.guild.get_member = lambda uid: None
     button = i.response.view.children[0]
-    asyncio.run(button.callback(i))
-    assert "Delphine** has retired with 1 Stamp." in i.last()
+    j = Interaction(User(99, staff=True))
+    j.guild = i.guild
+    asyncio.run(button.callback(j))
+    assert "Delphine** has retired with 1 Stamp." in j.last()
     assert [c.name for c in asyncio.run(bot.retired_autocomplete(i, ""))] == ["Delphine"]
     j = Interaction(User(CRAIG))
     asyncio.run(bot.reset_cmd.callback(j, User(CRAIG), "Bituin"))

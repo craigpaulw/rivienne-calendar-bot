@@ -69,8 +69,6 @@ CREATE TABLE IF NOT EXISTS debts(
 CREATE TABLE IF NOT EXISTS master_uses(
   id INTEGER PRIMARY KEY, user_id INTEGER, job TEXT, season INTEGER, target INTEGER,
   what TEXT, at TEXT);
-CREATE TABLE IF NOT EXISTS master_also(
-  use_id INTEGER, user_id INTEGER, PRIMARY KEY(use_id, user_id));
 CREATE TABLE IF NOT EXISTS landmarks(
   id INTEGER PRIMARY KEY, name TEXT, region TEXT, what TEXT, proposer INTEGER,
   proposed_season INTEGER, stage TEXT, founded_season INTEGER DEFAULT 0,
@@ -84,14 +82,16 @@ CREATE TABLE IF NOT EXISTS landmark_claims(
 CREATE TABLE IF NOT EXISTS asks(
   id INTEGER PRIMARY KEY, what TEXT, author INTEGER, data TEXT, needs TEXT, agreed TEXT DEFAULT '',
   status TEXT DEFAULT 'open', at TEXT);
-CREATE TABLE IF NOT EXISTS books(
-  id INTEGER PRIMARY KEY, bookmaker INTEGER, question TEXT, outcomes TEXT, season INTEGER,
-  winner INTEGER, channel_id INTEGER, message_id INTEGER, at TEXT);
-CREATE TABLE IF NOT EXISTS bets(
-  book_id INTEGER, user_id INTEGER, pick INTEGER, forfeit TEXT, PRIMARY KEY(book_id, user_id));
-CREATE TABLE IF NOT EXISTS secrets(
-  id INTEGER PRIMARY KEY, kind TEXT, author INTEGER, wearer INTEGER, what TEXT, about TEXT,
-  season INTEGER, status TEXT DEFAULT 'open', channel_id INTEGER, message_id INTEGER, at TEXT);
+CREATE TABLE IF NOT EXISTS happenings(
+  id INTEGER PRIMARY KEY, job TEXT, author INTEGER, title TEXT, body TEXT, region TEXT, season INTEGER,
+  week TEXT, status TEXT, channel_id INTEGER, message_id INTEGER, data TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS joins(
+  hid INTEGER, user_id INTEGER, role TEXT, data TEXT, at TEXT, PRIMARY KEY(hid, user_id, role));
+CREATE TABLE IF NOT EXISTS marks(
+  id INTEGER PRIMARY KEY, user_id INTEGER, hid INTEGER, text TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS hap_claims(
+  id INTEGER PRIMARY KEY, hid INTEGER, user_id INTEGER, data TEXT, thread_id INTEGER, passed INTEGER DEFAULT 0,
+  at TEXT);
 CREATE TABLE IF NOT EXISTS landmark_agreed(
   landmark_id INTEGER, user_id INTEGER, PRIMARY KEY(landmark_id, user_id));
 """
@@ -620,18 +620,11 @@ class Store:
             "SELECT * FROM debts WHERE status='owed' AND debtor=? ORDER BY id", (user,)).fetchall()
 
     # Master effects: one row for each use, so the once-a-Season and once-ever limits hold
-    def add_master_use(self, user, job, season, target=None, what="", also=()):
-        cur = self.db.execute(
+    def add_master_use(self, user, job, season, target=None, what=""):
+        self.db.execute(
             "INSERT INTO master_uses(user_id,job,season,target,what,at) VALUES(?,?,?,?,?,?)",
             (user, job, season, target, what, now_iso()))
-        self.db.executemany("INSERT OR IGNORE INTO master_also VALUES(?,?)", [(cur.lastrowid, u) for u in also])
         self.db.commit()
-
-    def art_of(self, user):
-        """The works of art about this player's Trainer or Pokémon, oldest first."""
-        return self.db.execute(
-            "SELECT * FROM master_uses WHERE job='Artist' AND (target=? OR id IN "
-            "(SELECT use_id FROM master_also WHERE user_id=?)) ORDER BY id", (user, user)).fetchall()
 
     def master_uses(self, user=None, job=None, season=None, target=None):
         q, args = "SELECT * FROM master_uses WHERE 1=1", []
@@ -673,76 +666,107 @@ class Store:
         self.db.commit()
         return cur.rowcount == 1
 
-    # The Bookmaker's book
-    def add_book(self, bookmaker, question, outcomes, season):
+    # Happenings: the Master effects that others join (effects.py)
+    @staticmethod
+    def _open(row):
+        return {**dict(row), "data": json.loads(row["data"] or "{}")} if row else None
+
+    def add_hap(self, job, author, title, body, region, season, week, status, data):
         cur = self.db.execute(
-            "INSERT INTO books(bookmaker,question,outcomes,season,at) VALUES(?,?,?,?,?)",
-            (bookmaker, question, json.dumps(outcomes), season, now_iso()))
+            "INSERT INTO happenings(job,author,title,body,region,season,week,status,data,at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (job, author, title, body, region, season, week, status, json.dumps(data), now_iso()))
         self.db.commit()
         return cur.lastrowid
 
-    def set_book_message(self, bid, channel_id, message_id):
-        self.db.execute("UPDATE books SET channel_id=?, message_id=? WHERE id=?",
-                        (channel_id, message_id, bid))
+    def hap(self, hid):
+        return self._open(self.db.execute("SELECT * FROM happenings WHERE id=?", (hid,)).fetchone())
+
+    def set_hap(self, hid, **fields):
+        if "data" in fields:
+            fields["data"] = json.dumps(fields["data"])
+        self.db.execute(f"UPDATE happenings SET {','.join(k + '=?' for k in fields)} WHERE id=?",
+                        (*fields.values(), hid))
         self.db.commit()
 
-    def book(self, bid):
-        r = self.db.execute("SELECT * FROM books WHERE id=?", (bid,)).fetchone()
-        return dict(r, outcomes=json.loads(r["outcomes"])) if r else None
+    def drop_hap(self, hid):
+        """One that never went ahead."""
+        self.db.execute("DELETE FROM happenings WHERE id=?", (hid,))
+        self.db.commit()
 
-    def open_books(self, bookmaker=None):
-        q, args = "SELECT id FROM books WHERE winner IS NULL", []
-        if bookmaker is not None:
-            q += " AND bookmaker=?"
-            args.append(bookmaker)
-        return [self.book(r["id"]) for r in self.db.execute(q + " ORDER BY id", args).fetchall()]
+    def haps(self, job=None, author=None, status=None):
+        q, args = "SELECT * FROM happenings WHERE 1=1", []
+        for col, v in (("job", job), ("author", author), ("status", status)):
+            if v is not None:
+                q += f" AND {col}=?"
+                args.append(v)
+        return [self._open(r) for r in self.db.execute(q + " ORDER BY id", args).fetchall()]
 
-    def settle_book(self, bid, winner):
-        cur = self.db.execute("UPDATE books SET winner=? WHERE id=? AND winner IS NULL", (winner, bid))
+    def hap_in_week(self, week):
+        return self._open(self.db.execute("SELECT * FROM happenings WHERE week=?", (week,)).fetchone())
+
+    def join(self, hid, user, role, data=None):
+        """False when they are already in."""
+        cur = self.db.execute("INSERT OR IGNORE INTO joins VALUES(?,?,?,?,?)",
+                              (hid, user, role, json.dumps(data or {}), now_iso()))
         self.db.commit()
         return cur.rowcount == 1
 
-    def set_bet(self, bid, user, pick, forfeit):
-        self.db.execute("INSERT OR REPLACE INTO bets VALUES(?,?,?,?)", (bid, user, pick, forfeit))
+    def set_join(self, hid, user, role, data):
+        """Adds to what is kept about one player, and puts them in if they are not yet."""
+        if not self.join(hid, user, role, data):
+            had = json.loads(self.db.execute("SELECT data FROM joins WHERE hid=? AND user_id=? AND role=?",
+                                             (hid, user, role)).fetchone()["data"])
+            self.db.execute("UPDATE joins SET data=? WHERE hid=? AND user_id=? AND role=?",
+                            (json.dumps({**had, **data}), hid, user, role))
+            self.db.commit()
+
+    def unjoin(self, hid, user, role):
+        self.db.execute("DELETE FROM joins WHERE hid=? AND user_id=? AND role=?", (hid, user, role))
         self.db.commit()
 
-    def bets(self, bid):
-        return self.db.execute("SELECT * FROM bets WHERE book_id=? ORDER BY rowid", (bid,)).fetchall()
+    def joined(self, hid, role):
+        return [self._open(r) for r in self.db.execute(
+            "SELECT * FROM joins WHERE hid=? AND role=? ORDER BY rowid", (hid, role)).fetchall()]
 
-    # Secrets the Board keeps: a Smuggler's heist, or the Trainer inside a Costumer's disguise
-    def add_secret(self, kind, author, what, about, season, wearer=None):
-        cur = self.db.execute(
-            "INSERT INTO secrets(kind,author,wearer,what,about,season,at) VALUES(?,?,?,?,?,?,?)",
-            (kind, author, wearer, what, about, season, now_iso()))
+    def joined_like(self, hid, start):
+        return [self._open(r) for r in self.db.execute(
+            "SELECT * FROM joins WHERE hid=? AND substr(role,1,?)=? ORDER BY rowid",
+            (hid, len(start), start)).fetchall()]
+
+    def add_mark(self, user, hid, text):
+        self.db.execute("INSERT INTO marks(user_id,hid,text,at) VALUES(?,?,?,?)", (user, hid, text, now_iso()))
+        self.db.commit()
+
+    def marks(self, user):
+        """What this Trainer kept from other Trainers' Master effects, newest first."""
+        return [r["text"] for r in self.db.execute(
+            "SELECT text FROM marks WHERE user_id=? ORDER BY id DESC", (user,))]
+
+    def add_hap_claim(self, hid, user, data, thread):
+        cur = self.db.execute("INSERT INTO hap_claims(hid,user_id,data,thread_id,at) VALUES(?,?,?,?,?)",
+                              (hid, user, json.dumps(data), thread, now_iso()))
         self.db.commit()
         return cur.lastrowid
 
-    def drop_secret(self, sid):
-        self.db.execute("DELETE FROM secrets WHERE id=?", (sid,))
+    def hap_claim(self, cid):
+        return self._open(self.db.execute("SELECT * FROM hap_claims WHERE id=?", (cid,)).fetchone())
+
+    def pass_hap_claim(self, cid):
+        """True for the one press that settles it."""
+        cur = self.db.execute("UPDATE hap_claims SET passed=1 WHERE id=? AND passed=0", (cid,))
         self.db.commit()
+        return cur.rowcount == 1
 
-    def set_secret_message(self, sid, channel_id, message_id):
-        self.db.execute("UPDATE secrets SET channel_id=?, message_id=? WHERE id=?",
-                        (channel_id, message_id, sid))
-        self.db.commit()
-
-    def secret(self, sid):
-        return self.db.execute("SELECT * FROM secrets WHERE id=?", (sid,)).fetchone()
-
-    def open_secret(self, kind, user):
-        """The open one this player made or wears, or None."""
-        return self.db.execute(
-            "SELECT * FROM secrets WHERE kind=? AND status='open' AND (author=? OR wearer=?) ORDER BY id",
-            (kind, user, user)).fetchone()
-
-    def open_secrets(self, before):
-        """Secrets still open from a Season earlier than this one."""
-        return self.db.execute("SELECT * FROM secrets WHERE status='open' AND season<? ORDER BY id",
-                               (before,)).fetchall()
-
-    def end_secret(self, sid):
-        self.db.execute("UPDATE secrets SET status='out' WHERE id=?", (sid,))
-        self.db.commit()
+    def scenes_shared(self, a, b):
+        """How many scene threads these two have both been counted in."""
+        both = {r["thread_id"] for r in self.db.execute(
+            "SELECT x.thread_id FROM scene_players x JOIN scene_players y ON x.thread_id=y.thread_id "
+            "WHERE x.user_id=? AND y.user_id=?", (a, b))}
+        both |= {r["thread_id"] for r in self.db.execute(
+            "SELECT thread_id FROM job_scenes WHERE (user_id=? AND partner_id=?) OR (user_id=? AND partner_id=?)",
+            (a, b, b, a))}
+        return len(both)
 
     # Landmarks
     def add_landmark(self, name, region, what, proposer, season, stage, own_terms=False):
@@ -867,7 +891,8 @@ class Store:
                                # Their next Trainer earns Master effects afresh and was never in
                                # these works of art. The halls still show both.
                                ("master_uses", "user_id"), ("master_uses", "target"),
-                               ("master_also", "user_id")):
+                               ("happenings", "author"),
+                               ("joins", "user_id"), ("marks", "user_id")):
                 d.execute(f"UPDATE {table} SET {col}=? WHERE {col}=?", (old, user))
             d.execute("UPDATE rivalries SET status=CASE status WHEN 'rivals' THEN 'retired' ELSE 'withdrawn' END, "
                       "closed_at=?, ended_by=? WHERE status IN ('rivals','asked') AND (asker=? OR other=?)",
@@ -884,10 +909,7 @@ class Store:
             d.execute("DELETE FROM meta WHERE k=?", (f"wayshrine:{user}",))
             d.execute("DELETE FROM landmark_claims WHERE claimant=? AND passed=0", (user,))
             d.execute("DELETE FROM asks WHERE author=? AND status='open'", (user,))
-            d.execute("UPDATE secrets SET status='dropped' WHERE status='open' AND (author=? OR wearer=?)",
-                      (user, user))
-            d.execute("DELETE FROM bets WHERE user_id=? AND book_id IN "
-                      "(SELECT id FROM books WHERE winner IS NULL)", (user,))
+            d.execute("DELETE FROM hap_claims WHERE user_id=? AND passed=0", (user,))
             d.execute("INSERT INTO resets VALUES(?,?,?,?)", (user, by, n, now_iso()))
         return n
 
