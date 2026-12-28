@@ -212,10 +212,10 @@ def test_a_second_scene_the_same_week_is_refused_whoever_the_partner():
 def test_a_second_scene_the_same_week_is_refused_whatever_the_job():
     s = setup()
     press(claim(s, thread=500), User(NELL), week=1)
-    s.set_job(CRAIG, "Nurse", "")
-    i = press(claim(s, thread=501, job="Nurse"), User(FINN), week=1)
+    s.set_job(CRAIG, "Matchmaker", "")
+    i = press(claim(s, thread=501, job="Matchmaker"), User(FINN), week=1)
     assert "already counted a Job scene this week" in i.last(), i.last()
-    assert s.job_scene_count(CRAIG, "Nurse") == 0
+    assert s.job_scene_count(CRAIG, "Matchmaker") == 0
 
 
 def test_a_refused_claim_stays_open_and_counts_next_week():
@@ -453,7 +453,7 @@ def test_a_set_innkeeper_gets_no_menu():
 
 def test_other_jobs_never_get_a_menu():
     s = setup()
-    for name in ("Writer", "Ranger", "Coastguard", "Builder"):
+    for name in ("Writer", "Ranger", "Captain", "Builder"):
         s.clear_job(CRAIG)
         i = run_job(User(CRAIG), job=name)
         assert owed(i.response.view) is None, name
@@ -515,7 +515,7 @@ def test_anywhere_jobs_show_no_where_line():
 
 
 def test_rooted_jobs_show_named_places():
-    f = fields(card("Coastguard"))
+    f = fields(card("Captain"))
     where = next(v for k, v in f.items() if "Where" in k)
     assert "Saltreach (Beach)" in where and "Pualani (Tropics)" in where, where
 
@@ -885,10 +885,10 @@ def test_profile_never_shows_anything_competitive():
 def test_profile_of_another_player():
     s = setup(trainers=[NELL_T])
     s.clear_job(NELL)
-    run_job(User(NELL), job="Nurse")
+    run_job(User(NELL), job="Matchmaker")
     e = run_profile(User(CRAIG), target=User(NELL)).response.embed
     f = {x.name: x.value for x in e.fields}
-    assert f["Jobs"].startswith("Nurse - Aide (now): 0 scenes, 8 more to "), f["Jobs"]
+    assert f["Jobs"].startswith("Matchmaker - Friend of a Friend (now): 0 scenes, 8 more to "), f["Jobs"]
 
 
 def test_profile_is_public():
@@ -950,14 +950,14 @@ def test_tells_and_master_survive_a_job_switch_but_the_ways_in_do_not():
     sel = run_job(User(CRAIG)).response.view.children[0]
     sel._values = ["WRI2"]
     asyncio.run(sel.callback(Interaction(User(CRAIG))))
-    run_job(User(CRAIG), job="Nurse")
+    run_job(User(CRAIG), job="Matchmaker")
     i = run_job(User(CRAIG))
-    assert i.response.embed.description.endswith("r")          # the Nurse's own ideas only
-    assert "Nurse" in i.response.embed.title
+    assert i.response.embed.description.endswith("r")          # the Matchmaker's own ideas only
+    assert "Matchmaker" in i.response.embed.title
     f = fields(run_profile(User(CRAIG)).response.embed)
     assert "fill in behind them" in f["Tells"]                  # the Writer tell is kept
     jobs = f["Jobs"].splitlines()
-    assert jobs[0].startswith("Nurse - Aide (now)"), jobs
+    assert jobs[0].startswith("Matchmaker - Friend of a Friend (now)"), jobs
     assert "Writer - Biographer: 32 scenes, Master" in jobs, jobs
 
 
@@ -985,10 +985,10 @@ def test_settled_in_ranks_up_at_six_and_twentyfour_in_the_home_region():
 
 def test_settled_in_does_not_apply_outside_the_home_region():
     s = setup(trainers=[homegrown(region="Hardland")])
-    job_at(s, "Coastguard", 6)                 # coast and marsh, not Hardland
-    assert not any("Bosun" in m for m in said), said
-    job_at(s, "Coastguard", 2, base=7000)
-    assert any("Bosun" in m for m in said), said
+    job_at(s, "Captain", 6)                 # coast and marsh, not Hardland
+    assert not any("Skipper" in m for m in said), said
+    job_at(s, "Captain", 2, base=7000)
+    assert any("Skipper" in m for m in said), said
 
 
 def test_settled_in_needs_class_level_three():
@@ -1060,7 +1060,7 @@ async def _role(name):
 
 
 def test_every_job_role_is_granted_and_the_old_one_removed():
-    m = FakeMember(["Press", "Nurse", "Friends"])
+    m = FakeMember(["Press", "Matchmaker", "Friends"])
     setup()
     for job in bot.jobsheet.get().names():
         assert run_role(m, job) == ""
@@ -1084,13 +1084,13 @@ def run_board(user, kind, post="A long enough notice", **more):
 
 def test_board_takes_the_board_jobs_only():
     s = setup()
-    for n, job in enumerate(("Bookmaker", "Skywatcher", "Fixer")):
+    for n, job in enumerate(("Bookmaker", "Daredevil", "Fixer")):
         for k in range(32):      # straight into the store: these Trainers are Masters already
             s.add_job_scene(CRAIG, job, NELL, f"{n}-{k}", 9000 + n * 100 + k)
     bot.BOARD_CHANNEL = 31
     bot.say = board_say
-    for kind, more in (("Skywatcher - Stormcaller", dict(
-            week="2027-01-11", region="Longfall", weather="A heatwave")),
+    for kind, more in (("Daredevil - Record-holder", dict(
+            week="2027-01-11")),
                        ("Fixer - Patron", dict(trainer=User(NELL)))):
         said.clear()
         i = run_board(User(CRAIG), kind, **more)
@@ -1179,12 +1179,12 @@ def test_profile_class_commitment_path_and_every_job():
                          path="Innate")
     s = setup(trainers=[ice])
     job_at(s, "Writer", 10)
-    run_job(User(CRAIG), job="Nurse")
+    run_job(User(CRAIG), job="Matchmaker")
     f = fields(run_profile(User(CRAIG)).response.embed)
     assert f["Class"] == "Typecast (Ice)", f["Class"]
     assert f["Path"] == "Innate"
     jobs = f["Jobs"].splitlines()
-    assert jobs[0].startswith("Nurse - Aide (now): 0 scenes"), jobs
+    assert jobs[0].startswith("Matchmaker - Friend of a Friend (now): 0 scenes"), jobs
     assert jobs[1].startswith("Writer - ") and ": 10 scenes, 22 more to " in jobs[1], jobs
     assert f["Calendar Stamps"].startswith("0"), f["Calendar Stamps"]
     assert "Stamps" not in f

@@ -27,13 +27,13 @@ JOB_ROWS = [
      "Post the odds to the Board. It does not go in the Chronicle.", "r", "No"],
     ["Smuggler", "Anywhere", "Mule", "Runner", "Free Trader", "Post it to the Board with no name on it.", "r", "Yes"],
     ["Fixer", "Anywhere", "Go-Between", "Associate", "Patron", BOARD, "r", "No"],
-    ["Coastguard", "Beach, Glacier, Tropics, Marsh", "Deckhand", "Bosun", "Captain", "e", "r", "Yes"],
-    ["Officer", "Anywhere", "Cadet", "Sergeant", "Inspector", "e", "r", "Yes"],
+    ["Captain", "Beach, Glacier, Tropics, Marsh", "First Mate", "Skipper", "Admiral", "e", "r", "Yes"],
+    ["Vigilante", "Anywhere", "Rumour", "Mask", "Legend", "e", "r", "Yes"],
     ["Envoy", "Anywhere", "Page", "Emissary", "Ambassador", "e", "r", "Yes"],
     ["Ranger", "Anywhere but City", "Apprentice", "Tracker", "Wayfinder", "Nothing is written down.", "r", "No"],
-    ["Skywatcher", "Anywhere", "Watch", "Weatherwise", "Stormcaller", "Post it to the Board.", "r", "Yes"],
+    ["Daredevil", "Anywhere", "Chancer", "Risk-taker", "Record-holder", "Post it to the Board.", "r", "Yes"],
     ["Researcher", "Anywhere", "Assistant", "Fellow", "Professor", "e", "r", "Yes"],
-    ["Nurse", "Anywhere", "Aide", "Attendant", "Physician", "e", "r", "Yes"],
+    ["Matchmaker", "Anywhere", "Friend of a Friend", "Introducer", "Connector", "e", "r", "Yes"],
     ["Rancher", "Woods, Hill, City", "Yardhand", "Drover", "Yardmaster", "Nothing is written down.", "r", "No"],
     ["Innkeeper", "One biome of your choice", "Doorkeeper", "Housekeeper", "Host", "e", "r", "Yes"],
 ]
@@ -57,9 +57,9 @@ SHRINE_TELLS = [
 ]
 CODES = {"Builder": "BLD", "Costumer": "COS", "Caller": "CAL", "Writer": "WRI", "Artist": "ART",
          "Musician": "MUS", "Mystic": "MYS", "Gravekeeper": "GRV", "Bookmaker": "BOK",
-         "Smuggler": "SMU", "Fixer": "FIX", "Coastguard": "COA", "Officer": "OFF",
-         "Envoy": "ENV", "Ranger": "RAN", "Skywatcher": "SKY", "Researcher": "RES",
-         "Nurse": "NUR", "Rancher": "RCH", "Innkeeper": "INN"}
+         "Smuggler": "SMU", "Fixer": "FIX", "Captain": "CAP", "Vigilante": "VIG",
+         "Envoy": "ENV", "Ranger": "RAN", "Daredevil": "DAR", "Researcher": "RES",
+         "Matchmaker": "MAT", "Rancher": "RCH", "Innkeeper": "INN"}
 KINDS = ["Companion", "Sense", "World", "Mark"]
 JOB_TELLS = [[job, f"{code}{n}", KINDS[n - 1], f"A {job} quirk, number {n}."]
              for job, code in CODES.items() for n in range(1, 5)]
@@ -85,7 +85,7 @@ ROWS = ([["", "", "", "", "", "", "", ""],
 
 # The four Jobs whose Master effect only posts to the Board, or writes nothing.
 NOT_IN_CHRONICLE = {"Bookmaker", "Fixer", "Ranger", "Rancher"}
-ON_THE_BOARD = {"Costumer", "Bookmaker", "Fixer", "Skywatcher", "Smuggler"}
+ON_THE_BOARD = {"Costumer", "Bookmaker", "Fixer", "Daredevil", "Smuggler"}
 
 
 def via_csv(rows):
@@ -120,7 +120,7 @@ def test_where_values():
     assert len(anywhere) == 16, anywhere          # sixteen plainly Anywhere
     rooted = [j.name for j in d.jobs if j.where != "Anywhere"]
     assert len(rooted) == 5, rooted               # the other five are constrained
-    assert d.job("Coastguard").where == "Beach, Glacier, Tropics, Marsh"
+    assert d.job("Captain").where == "Beach, Glacier, Tropics, Marsh"
     # every biome named in a Where is a real biome
     for j in d.jobs:
         if j.where in ("Anywhere", "Anywhere but City", "One biome of your choice"):
@@ -408,7 +408,7 @@ def test_one_scene_a_week_for_the_character():
     # a second scene the same week does not count, whoever the partner and whatever the Job
     assert s.add_job_scene(CRAIG, "Writer", NELL, w1, 101) is False
     assert s.add_job_scene(CRAIG, "Writer", FINN, w1, 101) is False
-    assert s.add_job_scene(CRAIG, "Nurse", FINN, w1, 102) is False
+    assert s.add_job_scene(CRAIG, "Matchmaker", FINN, w1, 102) is False
     # the week after does
     assert s.add_job_scene(CRAIG, "Writer", NELL, w2, 102) is True
     # and another character's week is their own
@@ -443,7 +443,7 @@ def test_a_v5_database_upgrades_without_losing_rows():
         (1, "Press", 2, "2026-W48", 100, "2026-11-23T10:00:00", ""),
         (1, "Press", 3, "2026-W48", 101, "2026-11-24T10:00:00", ""),
         (1, "Shrinewarden", 2, "2026-W49", 102, "2026-12-01T10:00:00", "Sea"),
-        (2, "Nurse", 1, "2026-W48", 103, "2026-11-25T10:00:00", ""),
+        (2, "Matchmaker", 1, "2026-W48", 103, "2026-11-25T10:00:00", ""),
     ]
     db.executemany("INSERT INTO job_scenes VALUES(?,?,?,?,?,?,?)", rows)
     db.execute("INSERT INTO job_tells VALUES(1,'Sea','S2',2,'x')")

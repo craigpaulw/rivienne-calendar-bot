@@ -220,9 +220,9 @@ JOB_GROUPS = {
     "Arts": ["Writer", "Artist", "Musician"],
     "Spirit": ["Mystic", "Shrinewarden", "Gravekeeper"],
     "Shadows": ["Bookmaker", "Smuggler", "Fixer"],
-    "Service": ["Coastguard", "Officer", "Envoy"],
-    "Field": ["Ranger", "Skywatcher", "Researcher"],
-    "Hearth": ["Nurse", "Rancher", "Innkeeper"],
+    "Service": ["Captain", "Vigilante", "Envoy"],
+    "Field": ["Ranger", "Daredevil", "Researcher"],
+    "Hearth": ["Matchmaker", "Rancher", "Innkeeper"],
 }
 GROUP_LINES = {
     "Stage": "Stage Jobs shape the live moment.",
@@ -239,7 +239,7 @@ def job_group(name: str) -> str:
 # no output may print them.
 RETIRED_JOBS = ["Merchant", "Courier", "Gardener", "Ballsmith", "Mountaineer", "Safety Officer",
                 "Archaeologist", "Chef", "Press", "Constable", "Collector", "Stagehand",
-                "HR Manager", "Steward"]
+                "HR Manager", "Steward", "Coastguard", "Officer", "Skywatcher", "Nurse"]
 
 FIXER_JOB = "Fixer"
 

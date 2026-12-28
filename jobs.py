@@ -23,8 +23,8 @@ NO_CHRONICLE = ("does not go in the chronicle", "not go in the chronicle",
 
 
 def posts_to_board(effect: str) -> bool:
-    """A Master effect that says to post it to the Board (Builder, Musician, Bookmaker,
-    Skywatcher, Fixer). Read off the effect text, so a reworded Job follows the sheet."""
+    """A Master effect that says to post it to the Board (such as a
+    Bookmaker's book). Read off the effect text, so a reworded Job follows the sheet."""
     return "to the board" in (effect or "").lower()
 
 

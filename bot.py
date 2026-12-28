@@ -1625,8 +1625,8 @@ FIXED_ENTRY_TYPES = ["Landmark (founders)", "Master Contest win"]
 FALLBACK_ENTRY_TYPES = [
     "Builder - Master Builder", "Costumer - Designer", "Caller - Herald", "Writer - Biographer", "Artist - Laureate",
     "Musician - Bandleader", "Mystic - Oracle", "Shrinewarden - Elder", "Gravekeeper - Undertaker",
-    "Smuggler - Free Trader", "Coastguard - Captain", "Officer - Inspector", "Envoy - Ambassador",
-    "Skywatcher - Stormcaller", "Researcher - Professor", "Nurse - Physician",
+    "Smuggler - Free Trader", "Captain - Admiral", "Vigilante - Legend", "Envoy - Ambassador",
+    "Daredevil - Record-holder", "Researcher - Professor", "Matchmaker - Connector",
     "Innkeeper - Host",
 ]
 
@@ -1868,8 +1868,8 @@ def entry_rules(member, kind, entry, named, place, region, update):
             if j.name in season.FOLLOW_UP_JOBS and store.master_uses(member.id, j.name):
                 block += " To add to it, such as how it ended, run `/chronicle` and press “add to my entry”."
             return block
-        if j.name == "Skywatcher":
-            return "Post your weather with `/board` first. Once it has passed, run `/chronicle` and press “add to my entry”."
+        if j.board and j.name in season.BIG_WEEK_JOBS:
+            return "Book your week with `/board` first. Once it is over, run `/chronicle` and press “add to my entry”."
         if j.name == "Mystic" and not [n for n in named if n != member.id]:
             return "Name the Trainer whose fear or wish it is. Their player chooses it, and has to agree."
         if j.name == "Caller" and not place:
@@ -1940,7 +1940,7 @@ async def chronicle_cmd(interaction: discord.Interaction, kind: str,
 
 # ---------- the Board: Master effects that are posted, not recorded, and Fixer debts ----------
 #
-# Some Jobs' Master effects go to the Board: Bookmaker, Skywatcher and Fixer. The Bookmaker's is its own form, which also takes the bets. Which
+# Some Jobs' Master effects go to the Board: the Bookmaker's, the Fixer's and the big weeks. The Bookmaker's is its own form, which also takes the bets. Which
 # ones is read off the sheet (a Master effect that says "to the Board"), so a reworded Job
 # follows. The Smuggler and the Costumer have their own forms too, which leave the name
 # off. Ranger and Rancher go through effect_cmd.
@@ -1958,38 +1958,30 @@ def board_jobs():
         return jobsheet.get().board_kinds()
     except Exception:
         log.exception("could not read the Jobs for the Board list")
-        return ["Bookmaker - Banker", "Fixer - Patron", "Skywatcher - Stormcaller"]
+        return ["Bookmaker - Banker", "Fixer - Patron"]
 
 
 async def week_autocomplete(interaction: discord.Interaction, current: str):
     cur = current.lower()
     return [app_commands.Choice(name=f"Week of {day_text(d)}", value=d.isoformat())
-            for d in season.weather_weeks(now_local(sheet.get()).date())
-            if cur in f"week of {day_text(d)}".lower() and not store.get(f"weather:{d.isoformat()}")]
+            for d in season.big_weeks(now_local(sheet.get()).date())
+            if cur in f"week of {day_text(d)}".lower() and not store.get(f"bigweek:{d.isoformat()}")]
 
 
-def board_claim(c, j, region, week, trainer, me, weather=None):
+def board_claim(c, j, week, trainer, me):
     """(why not, or ''; the key only one post can hold; a line for the post) for a Board effect.
-    Where two can't both be true, such as one week's weather, the first to post has it."""
+    Where two can't both be true, such as two big weeks at once, the first to post has it."""
     if j.name == "Bookmaker":
         return "Open your book from `/job`, so I can take the bets.", None, ""
     if j.name in SECRET_JOBS:
         return SECRET_JOBS[j.name], None, ""
-    if j.name == "Skywatcher":
-        weeks = {d.isoformat(): d for d in season.weather_weeks(now_local(c).date())}
-        where = next((r for r in REGION_NAMES[:-1] if (region or "").strip().lower() in
-                      (r.lower(), r.split(" (")[0].lower())), None)
-        if not where:
-            return "Pick the sub-region your weather hits.", None, ""
+    if j.name in season.BIG_WEEK_JOBS:
+        weeks = {d.isoformat(): d for d in season.big_weeks(now_local(c).date())}
         if week not in weeks:
-            return "Pick the week your weather lasts from the list.", None, ""
-        weather = " ".join((weather or "").split())
-        if not weather:
-            return "Say what kind of weather it is.", None, ""
-        key = f"weather:{week}"
-        return ("Another Skywatcher has that week. Pick another." if store.get(key) else ""), key, (
-            f"**{weather[0].upper() + weather[1:]}** over **{where}** in the week of {day_text(weeks[week])}. Every scene there that "
-            "week plays through it.")
+            return "Pick your week from the list.", None, ""
+        key = f"bigweek:{week}"
+        return ("That week is taken. Pick another." if store.get(key) else ""), key, (
+            f"**It fills the week of {day_text(weeks[week])}.** Any Trainer may play a scene in it.")
     if j.name == "Fixer" and (not trainer or trainer.bot or trainer.id == me.id):
         return "Name the Trainer the job is for.", None, ""
     return "", None, ""
@@ -1997,8 +1989,8 @@ def board_claim(c, j, region, week, trainer, me, weather=None):
 
 @app_commands.command(name="board", description="Ask for a scene, offer one, or post a Master effect")
 async def board_cmd(interaction: discord.Interaction, kind: str,
-                    post: app_commands.Range[str, 5, 600], region: str = None, week: str = None,
-                    trainer: discord.Member = None, weather: app_commands.Range[str, 3, 60] = None):
+                    post: app_commands.Range[str, 5, 600], week: str = None,
+                    trainer: discord.Member = None):
     if not BOARD_CHANNEL:
         return await interaction.response.send_message(
             "The Board channel is not set up yet. Ask a member of staff.", ephemeral=True)
@@ -2022,14 +2014,14 @@ async def board_cmd(interaction: discord.Interaction, kind: str,
         block = master_block(c, interaction.user, j, data)
         key = line = None
         if not block:
-            block, key, line = board_claim(c, j, region, week, trainer, interaction.user, weather)
+            block, key, line = board_claim(c, j, week, trainer, interaction.user)
         if block:
             return await interaction.response.send_message(block, ephemeral=True)
         if line:
             post = f"{post}\n\n{line}"
         if key:
             store.put(key, post)         # held before the post goes up, so two can't both have it
-            store.put(key.replace("weather:", "weatherby:"), str(interaction.user.id))
+            store.put(key.replace("bigweek:", "bigweekby:"), str(interaction.user.id))
     emb = discord.Embed(title=kind, description=post, colour=0xA68000)
     emb.set_footer(text=f"Posted by {interaction.user.display_name}")
     kw = {}
@@ -2555,31 +2547,30 @@ async def season_step(c, now):
             f"{day_text(s.end + timedelta(days=1))}."))
 
 
-async def weather_step(c, now):
-    """Announces a Skywatcher's weather on the Monday its week starts, and asks what it changed on
-    the Monday after."""
+async def big_week_step(c, now):
+    """Announces a big week on the Monday it starts, and asks its Master how it went on the
+    Monday after."""
     monday = now.date() - timedelta(days=now.weekday())
     if not CALENDAR_CHANNEL or (now.date() == monday and (now.hour, now.minute) < post_time(c)):
         return
-    sky = store.get(f"weather:{monday.isoformat()}")
-    if sky and not store.get(f"weathersaid:{monday.isoformat()}"):
-        store.put(f"weathersaid:{monday.isoformat()}", "1")
+    week = store.get(f"bigweek:{monday.isoformat()}")
+    if week and not store.get(f"bigweeksaid:{monday.isoformat()}"):
+        store.put(f"bigweeksaid:{monday.isoformat()}", "1")
         await say(CALENDAR_CHANNEL, embed=discord.Embed(
-            title="The weather turns", colour=0x7B3FE4,
-            description=f"{sky}\n\n**Anyone may play a scene in it this week.** Those who do choose one thing "
-                        "it changes for good."))
+            title="This week on the island", colour=0x7B3FE4,
+            description=f"{week}\n\n**Play a scene in it before Sunday night.**"))
     last = (monday - timedelta(days=7)).isoformat()
-    by = store.get(f"weatherby:{last}")
-    if by and not store.get(f"weatherover:{last}"):
-        store.put(f"weatherover:{last}", "1")
+    by = store.get(f"bigweekby:{last}")
+    if by and not store.get(f"bigweekover:{last}"):
+        store.put(f"bigweekover:{last}", "1")
         await say(CALENDAR_CHANNEL, allowed_mentions=discord.AllowedMentions(users=True), content=(
-            f"<@{by}> **The weather has passed. Agree with those who were there what it changed for good, then "
-            "run `/chronicle` and press “add to my entry”.**"))
+            f"<@{by}> **Your week is over. Agree with those who were there how it went, then run "
+            "`/chronicle` and press “add to my entry”.**"))
 
 
 def season_embed(s, moved):
     lines = [f"It runs for {season.SEASON_WEEKS} weeks, to {day_text(s.end)}. The last week is a rest.",
-             "Every once-a-Season Master effect can be used again, and you each have one Landmark "
+             "Once-a-Season Master effects are ready again, and you each have one Landmark "
              "to propose or help found."]
     heads = {season.MAPPED: "Joined the map", season.QUIET: "Fell quiet",
              season.FORGOTTEN: "Forgotten"}
@@ -2707,8 +2698,11 @@ def effect_state(user_id, j, number):
     limit = season.effect_limit(j.effect)
     if limit == "ever":
         return "already used" if store.master_uses(user_id, j.name) else "ready"
-    if limit == "season":
-        return "used this Season" if store.master_uses(user_id, j.name, number) else "ready"
+    if limit in ("season", "other"):
+        used = [u["season"] for u in store.master_uses(user_id, j.name)]
+        if not season.used_up(limit, used, number):
+            return "ready"
+        return "used this Season" if number in used else "used last Season"
     if limit == "season_trainer":
         return "ready, once a Season for each Trainer"
     if limit == "trainer":
@@ -2733,6 +2727,9 @@ def master_block(c, member, j, data, target=None):
         return f"You have already used your {j.name} Master effect. It works once ever."
     if limit == "season" and store.master_uses(member.id, j.name, number):
         return f"You have already used your {j.name} Master effect this Season. It is ready again next Season."
+    if limit == "other" and effect_state(member.id, j, number) != "ready":
+        return (f"You have already used your {j.name} Master effect. It works once every other "
+                "Season, so it skips the Season after you use it.")
     if limit in ("trainer", "season_trainer"):
         if target is None:
             return "This effect is for one Trainer, so name them in the command as well."
@@ -3165,7 +3162,7 @@ async def tick():
         now = now_local(c)
         await daily_post(c, now)
         await season_step(c, now)
-        await weather_step(c, now)
+        await big_week_step(c, now)
         await secrets_step(c, now)
         await chronicle_all(c, now.astimezone(timezone.utc))
         last = store.get("last_backup")
