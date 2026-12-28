@@ -414,7 +414,7 @@ def test_a_house_goes_on_the_map_and_never_falls_quiet():
 def test_a_board_effect_once_a_season():
     s = setup()
     master(s, CRAIG, "Skywatcher")
-    kw = dict(kind="Skywatcher - Stormcaller", post="Red fog.", region="Longfall")
+    kw = dict(kind="Skywatcher - Stormcaller", post="Red fog.", weather="a deep fog", region="Longfall")
     assert "Posted" in call(bot.board_cmd, User(CRAIG), week="2027-01-11", **kw).said()
     assert "already used" in call(bot.board_cmd, User(CRAIG), week="2027-01-18", **kw).said()
 
@@ -636,7 +636,7 @@ def test_a_fear_needs_the_trainer_it_belongs_to():
     s = setup()
     master(s, CRAIG, "Mystic")
     kw = dict(kind="Mystic - Oracle", entry="The sound of an empty hall.")
-    assert "whose fear" in call(bot.chronicle_cmd, User(CRAIG), **kw).said()
+    assert "whose fear or wish" in call(bot.chronicle_cmd, User(CRAIG), **kw).said()
     confirm(call(bot.chronicle_cmd, User(CRAIG), named1=User(NELL), **kw))
     assert not s.master_uses(CRAIG)
     answer(1, NELL)
@@ -647,12 +647,14 @@ def test_a_storm_from_claim_to_aftermath():
     s = setup()
     master(s, CRAIG, "Skywatcher")
     master(s, NELL, "Skywatcher")
-    kw = dict(kind="Skywatcher - Stormcaller", post="Red fog.")
+    kw = dict(kind="Skywatcher - Stormcaller", post="It rolls in red.")
     assert "sub-region" in call(bot.board_cmd, User(CRAIG), week="2027-01-11", **kw).said()
     kw["region"] = "Longfall"
     assert "Pick the week" in call(bot.board_cmd, User(CRAIG), week=FIRST, **kw).said()      # already begun
     assert "`/board` first" in call(bot.chronicle_cmd, User(CRAIG), kind=kw["kind"],
                                     entry="The bridge is gone.").said()
+    assert "kind of weather" in call(bot.board_cmd, User(CRAIG), week="2027-01-11", **kw).said()
+    kw["weather"] = "a deep fog"
     assert "Posted" in call(bot.board_cmd, User(CRAIG), week="2027-01-11", **kw).said()
     assert "Another Skywatcher" in call(bot.board_cmd, User(NELL), week="2027-01-11", **kw).said()
     assert "Posted" in call(bot.board_cmd, User(NELL), week="2027-01-25", **kw).said()
@@ -666,7 +668,7 @@ def test_a_storm_from_claim_to_aftermath():
     assert not said
     tell(1)
     tell(1, 2)
-    assert len(said) == 1 and "The storm breaks" in said[0] and "Longfall" in said[0], said
+    assert len(said) == 1 and "The weather turns" in said[0] and "**A deep fog** over **Longfall" in said[0], said
     tell(2)
     tell(2, 3)
     assert len(said) == 2 and "<@1>" in said[1] and "has passed" in said[1], said
@@ -681,7 +683,8 @@ def test_a_failed_post_frees_the_week():
     async def broken(channel_id, **kw):
         raise RuntimeError("Discord is down")
 
-    kw = dict(kind="Skywatcher - Stormcaller", post="Red fog.", week="2027-01-11", region="Longfall")
+    kw = dict(kind="Skywatcher - Stormcaller", post="Red fog.", weather="a deep fog", week="2027-01-11",
+              region="Longfall")
     bot.say = broken
     try:
         call(bot.board_cmd, User(CRAIG), **kw)

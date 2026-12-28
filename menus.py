@@ -27,7 +27,7 @@ LANDMARK_KIND = "Landmark (founders)"
 WIN_KIND = "Master Contest win"
 EFFECT_WORDS = {"Ranger": "Name a wild Pokémon", "Rancher": "Breed a Pokémon",
                 "Bookmaker": "Open my book", "Smuggler": "Pull off a heist",
-                "Costumer": "Disguise a Trainer", "Skywatcher": "Bring down a storm",
+                "Costumer": "Disguise a Trainer", "Skywatcher": "Bring down wild weather",
                 "Fixer": "Ask for a job to be done"}
 
 
@@ -443,12 +443,14 @@ def board_form(kind):
     async def go(interaction):
         boxes = [Box("post", "What are you putting up?", "long")]
         if job == "Skywatcher":
-            boxes += [Box("region", "Where does the storm hit?", "list",
+            boxes += [Box("weather", "What kind of weather?",
+                          hint="A storm, a heatwave, a deep fog, a night sky full of falling stars."),
+                      Box("region", "Where does it hit?", "list",
                           options=[(n, n) for n in B.REGION_NAMES[:-1]]),
                       Box("week", "Which week?", "list", options=await listed(B.week_autocomplete, interaction))]
             if not boxes[-1].options:
                 return await interaction.response.send_message(
-                    "Every week ahead already has its storm. Try again next week.", ephemeral=True)
+                    "Every week ahead already has its weather. Try again next week.", ephemeral=True)
         if job == "Fixer":
             boxes.append(Box("trainer", "Which Trainer is the job for?", "people"))
         await opens(kind if not job else EFFECT_WORDS.get(job, kind), B.board_cmd, boxes, kind=kind)(interaction)
@@ -488,7 +490,7 @@ def entry_form(kind, update=False):
         # The first Trainer named is the one the effect is about, so that one has its own box.
         about = j and not update and (season.effect_limit(j.effect) == "trainer" or job == "Mystic")
         if about:
-            boxes.append(Box("about", "Whose fear is it?" if job == "Mystic" else "Which Trainer is it about?",
+            boxes.append(Box("about", "Whose fear or wish is it?" if job == "Mystic" else "Which Trainer is it about?",
                              "people", hint="I ask them to agree first."))
         if job == "Artist":
             boxes.append(Box("others", "Whose Trainer or Pokémon is it about?", "people", required=False, most=3,
@@ -499,7 +501,7 @@ def entry_form(kind, update=False):
         if not update and (job == "Caller" or job in season.HALL_JOBS or job in season.PLACE_JOBS):
             boxes.append(Box("place", "The gathering's name" if job == "Caller" else
                              f"Which hall or square is your {season.HALL_JOBS[job]} in?" if job in season.HALL_JOBS
-                             else f"Your {season.PLACE_JOBS[job]}'s name"))
+                             else f"Name your {season.PLACE_JOBS[job]}"))
         if not update and job in season.PLACE_JOBS:
             boxes.append(Box("region", "Where does it stand?", "list", options=[(n, n) for n in B.REGION_NAMES]))
 

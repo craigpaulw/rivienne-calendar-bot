@@ -239,6 +239,52 @@ def test_pick_and_change_a_job_from_the_card():
     assert s.job_choice(CRAIG)["shrine"] == "Thunder"
 
 
+def tell_menu(uid):
+    return next((x for x in command("job", uid).response.view.children if isinstance(x, bot.AnyTellSelect)), None)
+
+
+def write_own(uid, text, kind="Luck", menu=None):
+    """Pick "Write my own" on the Job card, fill the form in and send it."""
+    menu = menu or tell_menu(uid)
+    menu._values = [bot.OWN_TELL]
+    i = Press(uid)
+    run(menu.callback(i))
+    return fill(i, text=text, kind=kind) if i.form else i
+
+
+def test_players_can_write_both_their_tells():
+    s = setup()
+    master(s, CRAIG, "Writer")
+    stale = tell_menu(CRAIG)
+    assert [o.label for o in stale.options][-1] == "Write my own"
+    out = write_own(CRAIG, "A pen never\nruns dry near me.")
+    assert "A pen never runs dry near me." in out.response.edited["content"]
+    listed = [o.value for o in tell_menu(CRAIG).options]
+    assert listed == ["WRI1", "WRI2", "WRI3", "WRI4", bot.OWN_TELL], "an own tell used up a listed one"
+    write_own(CRAIG, "Doors creak when I lie.", "World")
+    assert [(t["text"], t["kind"]) for t in s.tells(CRAIG, job="Writer")] == [
+        ("A pen never runs dry near me.", "Luck"), ("Doors creak when I lie.", "World")]
+    assert tell_menu(CRAIG) is None
+    assert "no Writer tell left" in write_own(CRAIG, "A third tell.", menu=stale).text()
+    for embed in (command("job", CRAIG).response.embed, command("profile", CRAIG).response.embed):
+        shown = next(f.value for f in embed.fields if f.name in ("Your tells", "Tells"))
+        assert "- A pen never runs dry near me.\n- Doors creak when I lie." in shown
+    s.reset_user(CRAIG, 99)
+    assert s.tells(CRAIG) == []
+
+
+def test_a_warden_writes_a_tell_for_one_shrine():
+    s = setup()
+    s.set_job(CRAIG, "Shrinewarden")
+    s.set_shrine(CRAIG, "Ice")
+    for n in range(8):
+        s.add_job_scene(CRAIG, "Shrinewarden", NELL, f"w{n}", 7000 + n, shrine="Ice")
+    assert "at least 10" in write_own(CRAIG, "Too few     ").text()
+    write_own(CRAIG, "Snow settles on my hat first.", "Mark")
+    assert [t["text"] for t in s.tells(CRAIG, "Ice")] == ["Snow settles on my hat first."]
+    assert tell_menu(CRAIG) is None
+
+
 def test_scene_idea_and_what_a_new_job_is_offered():
     s = setup()
     s.set_job(CRAIG, "Writer")
@@ -287,7 +333,7 @@ def test_every_master_effect_opens_from_the_job_card():
         assert any(w in got.text() for w in ("Posted", "Noted", "Asked", "gone", "open")), (name, got.text())
 
 
-SAMPLE = {"entry": "Two lines about what happened.", "place": "The Long Hall", "post": "Someone find my brother.",
+SAMPLE = {"weather": "A deep fog", "entry": "Two lines about what happened.", "place": "The Long Hall", "post": "Someone find my brother.",
           "what": "Growlithe", "question": "Who takes the Season?", "outcome1": "Nell, 2 to 1",
           "outcome2": "Finn, 3 to 1", "stranger": "Old Marrow", "about": "A pedlar nobody has met before."}
 
@@ -405,9 +451,9 @@ def test_a_storm_from_the_board():
     s.set_job(CRAIG, "Skywatcher")
     master(s, CRAIG, "Skywatcher")
     week = (season.date.fromisoformat(FIRST) + timedelta(days=7)).isoformat()
-    press(command("board", CRAIG), "Skywatcher", post="It comes in off the sea.",
+    press(command("board", CRAIG), "Skywatcher", post="It comes in off the sea.", weather="A heatwave",
           region=bot.REGION_NAMES[0], week=week)
-    assert s.get(f"weather:{week}")
+    assert "A heatwave" in s.get(f"weather:{week}")
 
 
 def test_rivals_from_asking_to_ending():

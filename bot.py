@@ -406,7 +406,7 @@ def tell_lines(user_id, data, shrine=None, job=None):
     out = []
     for t in store.tells(user_id, shrine, job):
         tl = data.tell(t["tell_id"]) if data else None
-        out.append(f"- {tl.text}" if tl else f"- {t['tell_id']}")
+        out.append(f"- {t['text'] or (tl.text if tl else t['tell_id'])}")
     return out
 
 
@@ -430,6 +430,15 @@ def tells_owed(c, user_id, j, data, row=None):
     held = {t["tell_id"] for t in store.tells(user_id, job=j.name)}
     due = logic.tells_due(rank) - len(held)
     left = [t for t in data.job_tells(j.name) if t.tell_id not in held] if data else []
+    return max(0, due), left
+
+
+def shrine_tells_owed(c, user_id, j, data, row, shrine):
+    """The same for a Warden, at one shrine."""
+    n = store.job_scene_count(user_id, j.name, shrine=shrine)
+    held = {t["tell_id"] for t in store.tells(user_id, shrine)}
+    due = logic.tells_due(job_rank_for(c, user_id, j, n, row, shrine)) - len(held)
+    left = [t for t in data.shrine_tells(shrine) if t.tell_id not in held] if data else []
     return max(0, due), left
 
 
@@ -725,73 +734,126 @@ class ShrineSelect(discord.ui.Select):
         await redraw(interaction, f"You tend the **{logic.shrine_label(shrine)}**.{back}")
 
 
-class TellSelect(discord.ui.Select):
-    """A tell is a tiny quirk that follows a Warden for life. Flavour only, and permanent."""
+OWN_TELL = "own"
+OWN_TELL_LENGTH = (10, 200)
+TELL_KINDS = ("Companion", "Sense", "World", "Presence", "Luck", "Mark")
 
-    def __init__(self, shrine, choices, rank):
+
+class AnyTellSelect(discord.ui.Select):
+    """The tells left to pick, with "Write my own" as the last choice. A tell is a tiny quirk that
+    follows a Trainer for life: flavour only, and permanent."""
+
+    def __init__(self, words, choices):
         super().__init__(
-            placeholder=f"Pick a tell for the {shrine} Shrine",
-            min_values=1, max_values=1,
-            options=[discord.SelectOption(label=t.text[:100], value=t.tell_id) for t in choices])
-        self.shrine, self.rank = shrine, rank
+            placeholder=words, min_values=1, max_values=1,
+            options=[*(discord.SelectOption(label=t.text[:100], value=t.tell_id, description=(t.kind or None))
+                       for t in choices),
+                     discord.SelectOption(label="Write my own", value=OWN_TELL)])
+
+    def refusal(self, interaction, tell_id):
+        """Why this tell can't be taken now, or ''. The menu can be old by the time it is used."""
+        raise NotImplementedError
+
+    def keep(self, user_id, tell_id):
+        """Saves a listed tell. False when they already have it."""
+        raise NotImplementedError
+
+    def keep_own(self, user_id, text, kind):
+        raise NotImplementedError
+
+    async def done(self, interaction, text):
+        self.view.stop()
+        await redraw(interaction, "That one is yours, and it stays with you, whatever Job you hold. " + text)
 
     async def callback(self, interaction: discord.Interaction):
         if not owns(self, interaction):
             return await interaction.response.send_message("Not yours to pick.", ephemeral=True)
-        row = store.job_choice(interaction.user.id)
-        if not row or rowget(row, "shrine") != self.shrine:
-            return await interaction.response.send_message(
-                f"You are no longer tending the {self.shrine} Shrine, so that tell is not yours "
-                "to take.", ephemeral=True)
         tid = self.values[0]
-        if not store.add_tell(interaction.user.id, self.shrine, tid, self.rank):
-            return await interaction.response.send_message("You already have that tell.",
-                                                           ephemeral=True)
+        no = self.refusal(interaction, tid)
+        if no:
+            return await interaction.response.send_message(no, ephemeral=True)
+        if tid == OWN_TELL:
+            return await self.write_own(interaction)
+        if not self.keep(interaction.user.id, tid):
+            return await interaction.response.send_message("You already have that tell.", ephemeral=True)
         try:
             tl = jobsheet.get().tell(tid)
         except Exception:
             tl = None
-        self.view.stop()
-        await redraw(interaction, "That one is yours, and it stays with you. "
-                                  + (tl.text if tl else ""))
+        await self.done(interaction, tl.text if tl else "")
+
+    async def write_own(self, interaction):
+        async def send(inner, got):
+            text = " ".join(got["text"].split())
+            no = self.refusal(inner, OWN_TELL)
+            if not no and len(text) < OWN_TELL_LENGTH[0]:
+                no = f"Write at least {OWN_TELL_LENGTH[0]} characters."
+            if no:
+                return await inner.response.send_message(no, ephemeral=True)
+            self.keep_own(inner.user.id, text, got["kind"])
+            await self.done(inner, text)
+        await interaction.response.send_modal(menus.Form(interaction.user.id, "Write my own tell", [
+            menus.Box("kind", "Kind of tell", "list", options=[(k, k) for k in TELL_KINDS]),
+            menus.Box("text", "The tell", "long",
+                      hint="Something anybody might put down to luck. Only for show.")],
+            send, {"text": OWN_TELL_LENGTH}))
 
 
-class JobTellSelect(discord.ui.Select):
-    """A Job's tells: one at rank 2, a second at Master, from that Job's four. Yours for good,
-    even after you change Job. Flavour only."""
+class TellSelect(AnyTellSelect):
+    """A Warden's tells, at one shrine."""
+
+    def __init__(self, shrine, choices, rank):
+        super().__init__(f"Pick a tell for the {shrine} Shrine", choices)
+        self.shrine, self.rank = shrine, rank
+
+    def refusal(self, interaction, tell_id):
+        me = interaction.user.id
+        row = store.job_choice(me)
+        if not row or rowget(row, "shrine") != self.shrine:
+            return f"You are no longer tending the {self.shrine} Shrine, so that tell is not yours to take."
+        try:
+            data = jobsheet.get()
+        except Exception:
+            data = None
+        j = data.job(rowget(row, "job")) if data else None
+        if j is None:
+            return "I can't read the Job list from the Character Sheet right now. Try again in a few minutes."
+        if not shrine_tells_owed(sheet.get(), me, j, data, row, self.shrine)[0]:
+            return f"You have no {self.shrine} Shrine tell left to pick."
+        return ""
+
+    def keep(self, user_id, tell_id):
+        return store.add_tell(user_id, self.shrine, tell_id, self.rank)
+
+    def keep_own(self, user_id, text, kind):
+        store.add_own_tell(user_id, self.shrine, text, kind, self.rank)
+
+
+class JobTellSelect(AnyTellSelect):
+    """Any other Job's tells: one at rank 2, a second at Master."""
 
     def __init__(self, job_name, choices, rank):
-        super().__init__(
-            placeholder=f"Pick a {job_name} tell",
-            min_values=1, max_values=1,
-            options=[discord.SelectOption(label=t.text[:100], value=t.tell_id,
-                                          description=(t.kind or None))
-                     for t in choices])
+        super().__init__(f"Pick a {job_name} tell", choices)
         self.job_name, self.rank = job_name, rank
 
-    async def callback(self, interaction: discord.Interaction):
-        if not owns(self, interaction):
-            return await interaction.response.send_message("Not yours to pick.", ephemeral=True)
-        c = sheet.get()
+    def refusal(self, interaction, tell_id):
         try:
             data = jobsheet.get()
         except Exception:
             data = None
         j = data.job(self.job_name) if data else None
-        tid = self.values[0]
-        if j is None or not data.tell(tid) or data.tell(tid).job != j.name:
-            return await interaction.response.send_message("That tell is not available.",
-                                                           ephemeral=True)
-        due, _ = tells_owed(c, interaction.user.id, j, data, store.job_choice(interaction.user.id))
-        if due <= 0:
-            return await interaction.response.send_message(
-                f"You have no {j.name} tell left to pick.", ephemeral=True)
-        if not store.add_tell(interaction.user.id, "", tid, self.rank, job=j.name):
-            return await interaction.response.send_message("You already have that tell.",
-                                                           ephemeral=True)
-        self.view.stop()
-        await redraw(interaction, "That one is yours, and it stays with you, whatever Job you "
-                                  "hold. " + data.tell(tid).text)
+        if j is None or (tell_id != OWN_TELL and getattr(data.tell(tell_id), "job", None) != j.name):
+            return "That tell is not available."
+        me = interaction.user.id
+        if not tells_owed(sheet.get(), me, j, data, store.job_choice(me))[0]:
+            return f"You have no {j.name} tell left to pick."
+        return ""
+
+    def keep(self, user_id, tell_id):
+        return store.add_tell(user_id, "", tell_id, self.rank, job=self.job_name)
+
+    def keep_own(self, user_id, text, kind):
+        store.add_own_tell(user_id, "", text, kind, self.rank, job=self.job_name)
 
 
 def picker_for(user_id, j, row, c, data=None):
@@ -802,19 +864,17 @@ def picker_for(user_id, j, row, c, data=None):
         if not shrine:
             return PickerView(user_id, ShrineSelect())
         if data:
-            scenes = store.job_scene_count(user_id, j.name, shrine=shrine)
-            rank = job_rank_for(c, user_id, j, scenes, row, shrine)
-            held = {t["tell_id"] for t in store.tells(user_id, shrine)}
-            if logic.tells_due(rank) - len(held) > 0:
-                left = [t for t in data.shrine_tells(shrine) if t.tell_id not in held]
-                if left:
-                    return PickerView(user_id, TellSelect(shrine, left, rank))
+            due, left = shrine_tells_owed(c, user_id, j, data, row, shrine)
+            if due:
+                scenes = store.job_scene_count(user_id, j.name, shrine=shrine)
+                return PickerView(user_id, TellSelect(
+                    shrine, left, job_rank_for(c, user_id, j, scenes, row, shrine)))
         return None
     if j.picks_biome and not biome:
         return PickerView(user_id, BiomeSelect(j.name))
     if data:
         due, left = tells_owed(c, user_id, j, data, row)
-        if due and left:
+        if due:
             n = store.job_scene_count(user_id, j.name)
             return PickerView(user_id, JobTellSelect(j.name, left,
                                                      job_rank_for(c, user_id, j, n, row)))
@@ -1760,9 +1820,9 @@ def entry_rules(member, kind, entry, named, place, region, update):
                 block += " To add to it, such as how it ended, run `/chronicle` and press “add to my entry”."
             return block
         if j.name == "Skywatcher":
-            return "Post your storm with `/board` first. Once it has passed, run `/chronicle` and press “add to my entry”."
+            return "Post your weather with `/board` first. Once it has passed, run `/chronicle` and press “add to my entry”."
         if j.name == "Mystic" and not [n for n in named if n != member.id]:
-            return "Name the Trainer whose fear it is. Their player chooses it, and has to agree."
+            return "Name the Trainer whose fear or wish it is. Their player chooses it, and has to agree."
         if j.name == "Caller" and not place:
             return "Give your gathering a name. I'll open it for a week when this is written."
         if j.name in season.HALL_JOBS and not place:
@@ -1859,7 +1919,7 @@ async def week_autocomplete(interaction: discord.Interaction, current: str):
             if cur in f"week of {day_text(d)}".lower() and not store.get(f"weather:{d.isoformat()}")]
 
 
-def board_claim(c, j, region, week, trainer, me):
+def board_claim(c, j, region, week, trainer, me, weather=None):
     """(why not, or ''; the key only one post can hold; a line for the post) for a Board effect.
     Where two can't both be true, such as one week's weather, the first to post has it."""
     if j.name == "Bookmaker":
@@ -1871,12 +1931,15 @@ def board_claim(c, j, region, week, trainer, me):
         where = next((r for r in REGION_NAMES[:-1] if (region or "").strip().lower() in
                       (r.lower(), r.split(" (")[0].lower())), None)
         if not where:
-            return "Pick the sub-region your storm hits.", None, ""
+            return "Pick the sub-region your weather hits.", None, ""
         if week not in weeks:
-            return "Pick the week your storm lasts from the list.", None, ""
+            return "Pick the week your weather lasts from the list.", None, ""
+        weather = " ".join((weather or "").split())
+        if not weather:
+            return "Say what kind of weather it is.", None, ""
         key = f"weather:{week}"
         return ("Another Skywatcher has that week. Pick another." if store.get(key) else ""), key, (
-            f"A great storm over **{where}** in the week of {day_text(weeks[week])}. Every scene there that "
+            f"**{weather[0].upper() + weather[1:]}** over **{where}** in the week of {day_text(weeks[week])}. Every scene there that "
             "week plays through it.")
     if j.name == "Fixer" and (not trainer or trainer.bot or trainer.id == me.id):
         return "Name the Trainer the job is for.", None, ""
@@ -1886,7 +1949,7 @@ def board_claim(c, j, region, week, trainer, me):
 @app_commands.command(name="board", description="Ask for a scene, offer one, or post a Master effect")
 async def board_cmd(interaction: discord.Interaction, kind: str,
                     post: app_commands.Range[str, 5, 600], region: str = None, week: str = None,
-                    trainer: discord.Member = None):
+                    trainer: discord.Member = None, weather: app_commands.Range[str, 3, 60] = None):
     if not BOARD_CHANNEL:
         return await interaction.response.send_message(
             "The Board channel is not set up yet. Ask a member of staff.", ephemeral=True)
@@ -1910,7 +1973,7 @@ async def board_cmd(interaction: discord.Interaction, kind: str,
         block = master_block(c, interaction.user, j, data)
         key = line = None
         if not block:
-            block, key, line = board_claim(c, j, region, week, trainer, interaction.user)
+            block, key, line = board_claim(c, j, region, week, trainer, interaction.user, weather)
         if block:
             return await interaction.response.send_message(block, ephemeral=True)
         if line:
@@ -2444,7 +2507,7 @@ async def season_step(c, now):
 
 
 async def weather_step(c, now):
-    """Announces a Skywatcher's storm on the Monday its week starts, and asks what it changed on
+    """Announces a Skywatcher's weather on the Monday its week starts, and asks what it changed on
     the Monday after."""
     monday = now.date() - timedelta(days=now.weekday())
     if not CALENDAR_CHANNEL or (now.date() == monday and (now.hour, now.minute) < post_time(c)):
@@ -2453,7 +2516,7 @@ async def weather_step(c, now):
     if sky and not store.get(f"weathersaid:{monday.isoformat()}"):
         store.put(f"weathersaid:{monday.isoformat()}", "1")
         await say(CALENDAR_CHANNEL, embed=discord.Embed(
-            title="The storm breaks", colour=0x7B3FE4,
+            title="The weather turns", colour=0x7B3FE4,
             description=f"{sky}\n\n**Anyone may play a scene in it this week.** Those who do choose one thing "
                         "it changes for good."))
     last = (monday - timedelta(days=7)).isoformat()
@@ -2461,7 +2524,7 @@ async def weather_step(c, now):
     if by and not store.get(f"weatherover:{last}"):
         store.put(f"weatherover:{last}", "1")
         await say(CALENDAR_CHANNEL, allowed_mentions=discord.AllowedMentions(users=True), content=(
-            f"<@{by}> **The storm has passed. Agree with those who were there what it changed for good, then "
+            f"<@{by}> **The weather has passed. Agree with those who were there what it changed for good, then "
             "run `/chronicle` and press “add to my entry”.**"))
 
 

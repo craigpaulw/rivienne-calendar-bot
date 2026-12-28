@@ -16,8 +16,8 @@ STAGE_WORDS = {
 ON_MAP = (MAPPED, QUIET)
 
 # Jobs whose Master effect puts a place on the map on its own terms, and the kind of place.
-PLACE_JOBS = {"Coastguard": "shipwreck", "Gravekeeper": "graveyard", "Innkeeper": "house",
-              "Shrinewarden": "wayshrine"}
+PLACE_JOBS = {"Coastguard": "find from the sea", "Gravekeeper": "place of rest",
+              "Innkeeper": "house", "Shrinewarden": "wayshrine"}
 
 # Jobs whose Master effect leaves something in a hall or square for good.
 HALL_JOBS = {"Builder": "feature", "Artist": "work of art"}
@@ -29,8 +29,8 @@ WEEKS_AHEAD = 12          # how far ahead a Skywatcher can claim a week
 CHOSEN_POKEMON_JOBS = ("Ranger", "Rancher")
 
 # Jobs whose Chronicle entry can have a later part: who came, who found what, who broke the
-# truce, who closed the case, who found the secret, who set the ballad straight, who brought the
-# cure, how the fear was faced, what the storm changed. Adding one never uses the effect again.
+# truce, who closed the case, who found the secret, who set the piece of music straight,
+# who brought the cure, how the fear or wish was faced, what the weather changed. Adding one never uses the effect again.
 FOLLOW_UP_JOBS = ("Caller", "Coastguard", "Envoy", "Officer", "Builder", "Musician", "Nurse",
                   "Mystic", "Skywatcher")
 

@@ -3,6 +3,7 @@ import glob
 import json
 import os
 import sqlite3
+import uuid
 from datetime import datetime, timezone
 
 SCHEMA = """
@@ -100,6 +101,8 @@ ADDED_COLUMNS = [
     ("job_scenes", "shrine", "TEXT"),
     ("job_claims", "shrine", "TEXT"),
     ("job_tells", "job", "TEXT"),
+    ("job_tells", "text", "TEXT"),       # a tell the player wrote; empty for a listed one
+    ("job_tells", "kind", "TEXT"),
 ]
 
 
@@ -371,6 +374,14 @@ class Store:
             return True
         except sqlite3.IntegrityError:
             return False
+
+    def add_own_tell(self, user, shrine, text, kind, rank, job=""):
+        """A tell the player wrote. It is not on the sheet, so its words are kept here, under an
+        id no listed tell can have."""
+        self.db.execute(
+            "INSERT INTO job_tells(user_id,shrine,tell_id,rank,at,job,text,kind) VALUES(?,?,?,?,?,?,?,?)",
+            (user, shrine or "", f"own:{uuid.uuid4().hex}", rank, now_iso(), job or "", text, kind))
+        self.db.commit()
 
     def tells(self, user, shrine=None, job=None):
         q = "SELECT * FROM job_tells WHERE user_id=?"
