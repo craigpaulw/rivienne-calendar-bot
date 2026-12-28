@@ -59,7 +59,8 @@ class Resp:
         self.embed = embed
 
     async def edit_message(self, content=None, embed=None, view=None, **kw):
-        self.edited = {"content": content, "embed": embed, "view": view}
+        # Only a menu still owed: the card also always carries the Job's buttons.
+        self.edited = {"content": content, "embed": embed, "view": view if view and owed(view) else None}
 
 
 class Followup:
@@ -689,7 +690,7 @@ def test_one_tell_at_tender_and_a_second_at_elder():
     p = Interaction(User(CRAIG)); asyncio.run(sel.callback(p))
     assert [t["tell_id"] for t in s.tells(CRAIG, "Thunder")] == ["T2"]
     # at Tender the pick is done, so no further menu
-    assert owed(p.response.edited["view"]) is None
+    assert p.response.edited["view"] is None
     # on to Elder
     warden_at_rank(s, "Thunder", 0)
     for n in range(24):
@@ -925,7 +926,7 @@ def test_job_tell_pick_then_a_second_at_master():
     sel._values = ["WRI2"]
     p = Interaction(User(CRAIG)); asyncio.run(sel.callback(p))
     assert [t["tell_id"] for t in s.tells(CRAIG, job="Writer")] == ["WRI2"]
-    assert owed(p.response.edited["view"]) is None
+    assert p.response.edited["view"] is None
     job_at(s, "Writer", 24, base=6000)
     sel2 = run_job(User(CRAIG)).response.view.children[0]
     assert "WRI2" not in [o.value for o in sel2.options] and len(sel2.options) == 3

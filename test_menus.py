@@ -9,6 +9,7 @@ from datetime import timedelta
 import discord
 
 import bot
+import logic
 import menus
 import season
 from test_jobpress import CRAIG, FINN, MASTER, NELL, Interaction, User, said
@@ -272,7 +273,7 @@ def test_every_master_effect_opens_from_the_job_card():
         s.set_job(CRAIG, name)
         if name == "Shrinewarden":
             s.set_shrine(CRAIG, "Ice")
-            for k in range(24):
+            for k in range(logic.JOB_RANK3):
                 s.add_job_scene(CRAIG, name, 99, f"w{k}", 7000 + k, "Ice")
         else:
             master(s, CRAIG, name)
