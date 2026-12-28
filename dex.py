@@ -1,6 +1,6 @@
 """Reads the species and the encounter tables from the master Character Sheet. Read-only.
 
-Only the Ranger and the Rancher need them: each names a Pokémon in /effect, and the Contest Bot
+Only the Ranger and the Rancher need them: each names a Pokémon from /job, and the Contest Bot
 hands it over at /encounter, so the name has to be one the Contest Bot knows.
 """
 import csv
@@ -64,4 +64,4 @@ class Dex:
         if hit:
             return None, "It lives in more than one place, so pick the one you mean: " + ", ".join(
                 f"**{r[0]}**" for r in hit) + "."
-        return None, f"I don't know a Pokémon called **{text}**. Start typing under `what`, and pick it from the list."
+        return None, f"I don't know a Pokémon called **{text}**. Check the spelling and try again."

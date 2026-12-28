@@ -59,7 +59,8 @@ class Resp:
         self.embed = embed
 
     async def edit_message(self, content=None, embed=None, view=None, **kw):
-        self.edited = {"content": content, "embed": embed, "view": view}
+        # Only a menu still owed: the card also always carries the Job's buttons.
+        self.edited = {"content": content, "embed": embed, "view": view if view and owed(view) else None}
 
 
 class Followup:
@@ -89,6 +90,12 @@ class Interaction:
 
     def said(self):
         return self.response.sent[-1] if self.response.sent else ""
+
+
+def owed(view):
+    """The menu a card still owes. Under it the card also carries the Job's buttons, always."""
+    return next((x for x in view.children if isinstance(
+        x, (bot.BiomeSelect, bot.ShrineSelect, bot.TellSelect, bot.JobTellSelect))), None)
 
 
 LADDER = [(6, "Familiar Face"), (12, "Islander"), (24, "Household Name"),
@@ -419,7 +426,7 @@ def test_viewing_an_unset_innkeeper_offers_the_menu_again():
     s.clear_job(CRAIG)
     run_job(User(CRAIG), job="Innkeeper")
     i = run_job(User(CRAIG))                     # plain /job, viewing
-    assert i.response.view is not None, "the menu did not come back"
+    assert owed(i.response.view) is not None, "the menu did not come back"
 
 
 def test_picking_from_the_menu_sets_the_biome():
@@ -441,7 +448,7 @@ def test_a_set_innkeeper_gets_no_menu():
     s.clear_job(CRAIG)
     run_job(User(CRAIG), job="Innkeeper", biome="Marsh")
     i = run_job(User(CRAIG))
-    assert i.response.view is None
+    assert owed(i.response.view) is None
 
 
 def test_other_jobs_never_get_a_menu():
@@ -449,7 +456,7 @@ def test_other_jobs_never_get_a_menu():
     for name in ("Writer", "Ranger", "Coastguard", "Builder"):
         s.clear_job(CRAIG)
         i = run_job(User(CRAIG), job=name)
-        assert i.response.view is None, name
+        assert owed(i.response.view) is None, name
 
 
 def test_menu_refuses_someone_elses_card():
@@ -668,7 +675,7 @@ def test_no_tell_at_novice():
     s = setup()
     warden_at_rank(s, "Thunder", 3)
     i = run_job(User(CRAIG))
-    assert i.response.view is None, "a tell was offered at Novice"
+    assert owed(i.response.view) is None, "a tell was offered at Novice"
     f = {x.name: x.value for x in i.response.embed.fields}
     assert "None yet" in f["Your tells at the Thunder Shrine"]
 
@@ -686,7 +693,7 @@ def test_one_tell_at_tender_and_a_second_at_elder():
     assert p.response.edited["view"] is None
     # on to Elder
     warden_at_rank(s, "Thunder", 0)
-    for n in range(24):
+    for n in range(32):
         press(claim(s, thread=3000 + n, job="Shrinewarden", shrine="Thunder"), User(3000 + n))
     i2 = run_job(User(CRAIG))
     sel2 = i2.response.view.children[0]
@@ -700,7 +707,7 @@ def test_a_pending_tell_waits_rather_than_being_lost():
     run_job(User(CRAIG))                    # offered, not taken
     assert s.tells(CRAIG, "Ice") == []
     i = run_job(User(CRAIG))                # comes back later
-    assert i.response.view is not None
+    assert owed(i.response.view) is not None
     f = {x.name: x.value for x in i.response.embed.fields}
     assert "1 to pick" in f["Your tells at the Ice Shrine"]
 
@@ -859,7 +866,7 @@ def test_profile_shows_a_wardens_shrine_and_tells():
     sel._values = ["S2"]
     asyncio.run(sel.callback(Interaction(User(CRAIG))))
     f = {x.name: x.value for x in run_profile(User(CRAIG)).response.embed.fields}
-    assert f["Jobs"].startswith("Shrinewarden - Tender of the Sea Shrine (now): 8 scenes, 16 more to "), f["Jobs"]
+    assert f["Jobs"].startswith("Shrinewarden - Tender of the Sea Shrine (now): 8 scenes, 24 more to "), f["Jobs"]
     assert "tide is turning" in f["Tells"]
 
 
@@ -903,7 +910,7 @@ def job_at(s, job, scenes, base=5000, user=CRAIG):
 def test_job_tell_offered_at_rank_two_not_before():
     s = setup()
     job_at(s, "Writer", 7)
-    assert run_job(User(CRAIG)).response.view is None
+    assert owed(run_job(User(CRAIG)).response.view) is None
     press(claim(s, thread=5100), User(5100))
     i = run_job(User(CRAIG))
     sel = i.response.view.children[0]
@@ -920,7 +927,7 @@ def test_job_tell_pick_then_a_second_at_master():
     p = Interaction(User(CRAIG)); asyncio.run(sel.callback(p))
     assert [t["tell_id"] for t in s.tells(CRAIG, job="Writer")] == ["WRI2"]
     assert p.response.edited["view"] is None
-    job_at(s, "Writer", 24, base=6000)
+    job_at(s, "Writer", 32, base=6000)
     sel2 = run_job(User(CRAIG)).response.view.children[0]
     assert "WRI2" not in [o.value for o in sel2.options] and len(sel2.options) == 3
 
@@ -972,7 +979,7 @@ def test_settled_in_ranks_up_at_six_and_twentyfour_in_the_home_region():
     s = setup(trainers=[homegrown()])
     job_at(s, "Rancher", 6)                    # Woods, Hill, City: in Greenland
     assert any("Drover" in m for m in said), said
-    job_at(s, "Rancher", 18, base=7000)
+    job_at(s, "Rancher", 24, base=7000)
     assert any("Yardmaster" in m for m in said), said
 
 
@@ -1177,7 +1184,7 @@ def test_profile_class_commitment_path_and_every_job():
     assert f["Path"] == "Innate"
     jobs = f["Jobs"].splitlines()
     assert jobs[0].startswith("Nurse - Aide (now): 0 scenes"), jobs
-    assert jobs[1].startswith("Writer - ") and ": 10 scenes, 14 more to " in jobs[1], jobs
+    assert jobs[1].startswith("Writer - ") and ": 10 scenes, 22 more to " in jobs[1], jobs
     assert f["Calendar Stamps"].startswith("0"), f["Calendar Stamps"]
     assert "Stamps" not in f
 

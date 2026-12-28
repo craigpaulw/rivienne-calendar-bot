@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS debts(
 CREATE TABLE IF NOT EXISTS master_uses(
   id INTEGER PRIMARY KEY, user_id INTEGER, job TEXT, season INTEGER, target INTEGER,
   what TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS master_also(
+  use_id INTEGER, user_id INTEGER, PRIMARY KEY(use_id, user_id));
 CREATE TABLE IF NOT EXISTS landmarks(
   id INTEGER PRIMARY KEY, name TEXT, region TEXT, what TEXT, proposer INTEGER,
   proposed_season INTEGER, stage TEXT, founded_season INTEGER DEFAULT 0,
@@ -583,16 +585,26 @@ class Store:
             "SELECT * FROM debts WHERE status='owed' AND "
             "((fixer=? AND handed_to IS NULL) OR handed_to=?) ORDER BY id", (user, user)).fetchall()
 
+    def open_debts(self):
+        return self.db.execute("SELECT * FROM debts WHERE status='owed' ORDER BY id").fetchall()
+
     def debts_owed_by(self, user):
         return self.db.execute(
             "SELECT * FROM debts WHERE status='owed' AND debtor=? ORDER BY id", (user,)).fetchall()
 
     # Master effects: one row for each use, so the once-a-Season and once-ever limits hold
-    def add_master_use(self, user, job, season, target=None, what=""):
-        self.db.execute(
+    def add_master_use(self, user, job, season, target=None, what="", also=()):
+        cur = self.db.execute(
             "INSERT INTO master_uses(user_id,job,season,target,what,at) VALUES(?,?,?,?,?,?)",
             (user, job, season, target, what, now_iso()))
+        self.db.executemany("INSERT OR IGNORE INTO master_also VALUES(?,?)", [(cur.lastrowid, u) for u in also])
         self.db.commit()
+
+    def art_of(self, user):
+        """The works of art about this player's Trainer or Pokémon, oldest first."""
+        return self.db.execute(
+            "SELECT * FROM master_uses WHERE job='Artist' AND (target=? OR id IN "
+            "(SELECT use_id FROM master_also WHERE user_id=?)) ORDER BY id", (user, user)).fetchall()
 
     def master_uses(self, user=None, job=None, season=None, target=None):
         q, args = "SELECT * FROM master_uses WHERE 1=1", []
@@ -811,9 +823,10 @@ class Store:
         d.execute("DELETE FROM meta WHERE k LIKE ?", (f"jobrank:{user}:%",))
         d.execute("DELETE FROM meta WHERE k=?", (f"wayshrine:{user}",))
         # Their next Trainer earns Master effects afresh. Landmarks belong to the island and stay,
-        # and so do the features and portraits in its halls.
+        # and so do the features and works of art in its halls.
         d.execute("UPDATE master_uses SET user_id=0 WHERE user_id=? AND job IN ('Builder','Artist')", (user,))
         d.execute("UPDATE master_uses SET target=NULL WHERE target=?", (user,))
+        d.execute("DELETE FROM master_also WHERE user_id=?", (user,))
         d.execute("DELETE FROM master_uses WHERE user_id=?", (user,))
         d.execute("DELETE FROM landmark_claims WHERE claimant=? AND passed=0", (user,))
         d.execute("DELETE FROM asks WHERE author=? AND status='open'", (user,))

@@ -20,7 +20,7 @@ PLACE_JOBS = {"Coastguard": "shipwreck", "Gravekeeper": "graveyard", "Innkeeper"
               "Shrinewarden": "wayshrine"}
 
 # Jobs whose Master effect leaves something in a hall or square for good.
-HALL_JOBS = {"Builder": "feature", "Artist": "portrait"}
+HALL_JOBS = {"Builder": "feature", "Artist": "work of art"}
 
 GATHERING_DAYS = 7        # how long a Caller's gathering lasts, and earns Stamps
 WEEKS_AHEAD = 12          # how far ahead a Skywatcher can claim a week

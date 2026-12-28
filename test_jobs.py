@@ -381,12 +381,12 @@ def test_homegrown_thresholds_and_regions():
 
 
 def test_rank_thresholds():
-    assert [logic.job_rank(n) for n in (0, 1, 7, 8, 23, 24, 99)] == [1, 1, 1, 2, 2, 3, 3]
+    assert [logic.job_rank(n) for n in (0, 1, 7, 8, 31, 32, 99)] == [1, 1, 1, 2, 2, 3, 3]
     assert logic.job_next(0) == (8, 2)
     assert logic.job_next(7) == (1, 2)
-    assert logic.job_next(8) == (16, 3)
-    assert logic.job_next(23) == (1, 3)
-    assert logic.job_next(24) is None
+    assert logic.job_next(8) == (24, 3)
+    assert logic.job_next(31) == (1, 3)
+    assert logic.job_next(32) is None
 
 
 def test_week_key():
