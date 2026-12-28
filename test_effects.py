@@ -246,7 +246,7 @@ def test_a_venue_hides_a_secret():
     w = World("Builder")
     w.start(title="The great door", body="Oak, with a wheel on it.", region="Longfall (Woods)")
     venue = [p.text() for p in posts if p.text().startswith(effects.VENUE_HEAD)]
-    assert venue[0].splitlines()[-1] == f"-# Longfall · {w.hid} · The great door. Oak, with a wheel on it."
+    assert venue[0].splitlines()[-1] == f"-# Woods · {w.hid} · The great door. Oak, with a wheel on it."
     assert "- **The great door**, Longfall" in bot.landmark_embed().description
     assert not [x for x in command("scene", CRAIG).labels() if x.startswith("I found the secret")]
     w.witnessed(NELL, "I found the secret", what="The wheel opens a stair.")
@@ -287,11 +287,15 @@ def test_a_concert_gives_an_entrance_theme():
     assert not [x for x in command("scene", NELL).labels() if x.startswith("My entrance")]
     w.go(5)
     w.witnessed(NELL, "My entrance theme", title="Here She Comes", what="Two trumpets and a slammed door.")
-    assert posts[-1].text().splitlines()[-1] == "-# Here She Comes · Two trumpets and a slammed door." \
-        or any(p.text().endswith("-# Here She Comes · Two trumpets and a slammed door.") for p in posts)
+    assert any(p.text().endswith("-# Here She Comes · Two trumpets and a slammed door.") for p in posts)
     assert "Here She Comes" in w.marks(NELL)
     w.go(7)
     assert not [x for x in command("scene", FINN).labels() if x.startswith("My entrance")]
+    n = len(posts)
+    run(effects.retire(FINN))
+    assert len(posts) == n
+    run(effects.retire(NELL))
+    assert posts[-1].text().splitlines()[-1] == "-# none"
 
 
 def test_a_dream_needs_another_trainer():

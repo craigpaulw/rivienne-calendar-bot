@@ -1575,6 +1575,10 @@ class ConfirmReset(discord.ui.View):
             return await interaction.response.send_message("Not yours to confirm.", ephemeral=True)
         await interaction.response.defer(ephemeral=True)
         self.stop()                      # before the work, so a second press cannot retire twice
+        try:
+            await effects.retire(self.target.id)
+        except discord.HTTPException:
+            log.warning("could not take a retired Trainer's entrance theme off the Board")
         n = store.reset_user(self.target.id, self.by, self.trainer)
         await refresh_ledger()
         c = sheet.get()

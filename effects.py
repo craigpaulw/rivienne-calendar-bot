@@ -788,7 +788,7 @@ async def post_venue(h):
     text = f"{h['title']}. {h['body']}" + (f" The secret, found by {tag(found['by'])}: {found['text']}" if found else "")
     await B.say(B.BOARD_CHANNEL, allowed_mentions=discord.AllowedMentions.none(), content=(
         f"{VENUE_HEAD}\n{tag(h['author'])} has rebuilt part of {h['region']}.\n"
-        f"-# {h['region'].split(' (')[0]} · {h['id']} · {' '.join(text.split())}"))
+        f"-# {h['region'].split('(')[-1].rstrip(')')} · {h['id']} · {' '.join(text.split())}"))
 
 
 # ---------- the Costumer's masks ----------
@@ -1967,6 +1967,13 @@ async def season_end(h):
     await refresh(hid)
     if text:
         await announce(f"{text}\n{tag(me)} **Run `/chronicle` and write what came of it.**", [me])
+
+
+async def retire(user):
+    """A Trainer's entrance theme goes with them, so their player's next Trainer starts without one."""
+    if any(h["job"] == "Musician" and user in ids(h["id"], "scene") for h in B.store.haps()):
+        await B.say(B.BOARD_CHANNEL, allowed_mentions=discord.AllowedMentions.none(), content=(
+            f"{ENTRANCE_HEAD}\n<@{user}> has a new Trainer, who has none yet.\n-# none"))
 
 
 def setup(bot_module):
