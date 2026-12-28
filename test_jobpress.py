@@ -766,7 +766,7 @@ def test_entry_types_come_from_the_sheet():
     setup()
     kinds = bot.entry_types()
     assert kinds[:2] == ["Landmark (founders)", "Master Contest win"]
-    assert len(kinds) == 17, kinds
+    assert len(kinds) == 19, kinds
     assert "Writer - Biographer" in kinds
     assert not any(k.startswith("Rancher") for k in kinds)
 
@@ -780,7 +780,7 @@ def test_entry_types_fall_back_when_the_sheet_is_unreachable():
 
     bot.jobsheet = Broken()
     kinds = bot.entry_types()
-    assert len(kinds) == 17, kinds
+    assert len(kinds) == 19, kinds
     assert "Writer - Biographer" in kinds
     # and the safety net is exactly what the sheet would give
     setup()
@@ -812,7 +812,7 @@ def test_chronicle_accepts_a_kind_from_the_sheet():
 
 def test_chronicle_rejects_a_board_only_job():
     setup()
-    i = run_chronicle(User(CRAIG), "Musician - Bandleader")
+    i = run_chronicle(User(CRAIG), "Fixer - Patron")
     assert "not one of the Chronicle's entry kinds" in i.said(), i.said()
 
 
@@ -1077,18 +1077,17 @@ def run_board(user, kind, post="A long enough notice", **more):
 
 def test_board_takes_the_board_jobs_only():
     s = setup()
-    for n, job in enumerate(("Musician", "Bookmaker", "Skywatcher", "Fixer")):
+    for n, job in enumerate(("Bookmaker", "Skywatcher", "Fixer")):
         for k in range(32):      # straight into the store: these Trainers are Masters already
             s.add_job_scene(CRAIG, job, NELL, f"{n}-{k}", 9000 + n * 100 + k)
     bot.BOARD_CHANNEL = 31
     bot.say = board_say
-    for kind, more in (("Musician - Bandleader", dict(region="Longfall")),
-                       ("Skywatcher - Stormcaller", dict(week="2027-01-11")),
+    for kind, more in (("Skywatcher - Stormcaller", dict(week="2027-01-11", region="Longfall")),
                        ("Fixer - Patron", dict(trainer=User(NELL)))):
         said.clear()
         i = run_board(User(CRAIG), kind, **more)
         assert "Posted to the Board" in i.said(), (kind, i.said())
-    for kind in ("Ranger - Wayfinder", "Rancher - Yardmaster",
+    for kind in ("Ranger - Wayfinder", "Rancher - Yardmaster", "Musician - Bandleader",
                  "Builder - Master Builder", "Writer - Biographer"):
         i = run_board(User(CRAIG), kind)
         assert "not one of the Board's post kinds" in i.said(), kind

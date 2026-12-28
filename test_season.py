@@ -18,7 +18,9 @@ OTTO, PIA = 5, 6
 SEASON = "Once per Season, you do a thing. It goes into the Chronicle."
 BOARD = "Once per Season, you do a thing. Post it to the Board; it does not go in the Chronicle."
 EFFECTS = {      # the printed limits, on the test sheet's Jobs
-    "Bookmaker": BOARD, "Musician": BOARD,
+    "Bookmaker": BOARD, "Musician": SEASON, "Mystic": SEASON, "Nurse": SEASON,
+    "Skywatcher": "Once a Season. Bring down a storm. Post it to the Board.",
+    "Costumer": "Once a Season. Disguise a Trainer. Post the stranger to the Board.",
     "Builder": SEASON, "Caller": SEASON, "Coastguard": SEASON,
     "Writer": "Once per Trainer, ever, you give a Trainer a Byname. It goes into the Chronicle.",
     "Officer": SEASON, "Artist": SEASON,
@@ -411,10 +413,10 @@ def test_a_house_goes_on_the_map_and_never_falls_quiet():
 
 def test_a_board_effect_once_a_season():
     s = setup()
-    master(s, CRAIG, "Musician")
-    kw = dict(kind="Musician - Bandleader", post="A slow reel.", region="Longfall")
-    assert "Posted" in call(bot.board_cmd, User(CRAIG), **kw).said()
-    assert "already used" in call(bot.board_cmd, User(CRAIG), **kw).said()
+    master(s, CRAIG, "Skywatcher")
+    kw = dict(kind="Skywatcher - Stormcaller", post="Red fog.", region="Longfall")
+    assert "Posted" in call(bot.board_cmd, User(CRAIG), week="2027-01-11", **kw).said()
+    assert "already used" in call(bot.board_cmd, User(CRAIG), week="2027-01-18", **kw).said()
 
 
 def test_the_ranger_and_rancher_effects():
@@ -600,28 +602,42 @@ def test_features_and_portraits_stay_in_the_halls():
     assert line in call(bot.landmark_list, User(FINN)).response.embed.description
 
 
-def test_each_sub_region_has_one_tune_a_season():
+def test_effects_that_end_later_take_an_update():
     s = setup()
-    master(s, CRAIG, "Musician")
-    master(s, NELL, "Musician")
-    kw = dict(kind="Musician - Bandleader", post="A slow reel.")
-    assert "`region`" in call(bot.board_cmd, User(CRAIG), **kw).said()
-    assert "Posted" in call(bot.board_cmd, User(CRAIG), region="Longfall", **kw).said()
-    assert "already has its tune" in call(bot.board_cmd, User(NELL), region="Longfall", **kw).said()
-    assert "Posted" in call(bot.board_cmd, User(NELL), region="Saltreach", **kw).said()
-    at_week(12)
-    assert "Posted" in call(bot.board_cmd, User(NELL), region="Longfall", **kw).said()
+    for job in ("Builder", "Musician", "Mystic", "Nurse"):
+        master(s, CRAIG, job)
+        kind = next(k for k in bot.entry_types() if k.startswith(job))
+        kw = dict(kind=kind, entry="A line about what happened.")
+        assert "not used your" in call(bot.chronicle_cmd, User(CRAIG), update=True, **kw).said()
+        s.add_master_use(CRAIG, job, 1)
+        assert "`update` set to True" in call(bot.chronicle_cmd, User(CRAIG), place="Hall", **kw).said()
+        assert call(bot.chronicle_cmd, User(CRAIG), update=True, **kw).response.view
 
 
-def test_the_first_to_claim_a_week_has_its_weather():
+def test_a_fear_needs_the_trainer_it_belongs_to():
+    s = setup()
+    master(s, CRAIG, "Mystic")
+    kw = dict(kind="Mystic - Oracle", entry="The sound of an empty hall.")
+    assert "whose fear" in call(bot.chronicle_cmd, User(CRAIG), **kw).said()
+    confirm(call(bot.chronicle_cmd, User(CRAIG), named1=User(NELL), **kw))
+    assert not s.master_uses(CRAIG)
+    answer(1, NELL)
+    assert s.master_uses(CRAIG)
+
+
+def test_a_storm_from_claim_to_aftermath():
     s = setup()
     master(s, CRAIG, "Skywatcher")
     master(s, NELL, "Skywatcher")
     kw = dict(kind="Skywatcher - Stormcaller", post="Red fog.")
+    assert "`region`" in call(bot.board_cmd, User(CRAIG), week="2027-01-11", **kw).said()
+    kw["region"] = "Longfall"
     assert "`week`" in call(bot.board_cmd, User(CRAIG), week=FIRST, **kw).said()      # already begun
+    assert "`/board` first" in call(bot.chronicle_cmd, User(CRAIG), kind=kw["kind"],
+                                    entry="The bridge is gone.").said()
     assert "Posted" in call(bot.board_cmd, User(CRAIG), week="2027-01-11", **kw).said()
     assert "Another Skywatcher" in call(bot.board_cmd, User(NELL), week="2027-01-11", **kw).said()
-    assert "Posted" in call(bot.board_cmd, User(NELL), week="2027-01-18", **kw).said()
+    assert "Posted" in call(bot.board_cmd, User(NELL), week="2027-01-25", **kw).said()
 
     def tell(week, day=0):
         now = at_week(week) or bot.now_local(None) + timedelta(days=day)
@@ -632,7 +648,12 @@ def test_the_first_to_claim_a_week_has_its_weather():
     assert not said
     tell(1)
     tell(1, 2)
-    assert sum("This week's weather" in x for x in said) == 1, said
+    assert len(said) == 1 and "The storm breaks" in said[0] and "Longfall" in said[0], said
+    tell(2)
+    tell(2, 3)
+    assert len(said) == 2 and "<@1>" in said[1] and "has passed" in said[1], said
+    assert call(bot.chronicle_cmd, User(CRAIG), kind=kw["kind"], entry="The bridge is gone.",
+                update=True).response.view
 
 
 def test_a_failed_post_frees_the_week():
@@ -642,7 +663,7 @@ def test_a_failed_post_frees_the_week():
     async def broken(channel_id, **kw):
         raise RuntimeError("Discord is down")
 
-    kw = dict(kind="Skywatcher - Stormcaller", post="Red fog.", week="2027-01-11")
+    kw = dict(kind="Skywatcher - Stormcaller", post="Red fog.", week="2027-01-11", region="Longfall")
     bot.say = broken
     try:
         call(bot.board_cmd, User(CRAIG), **kw)
@@ -697,15 +718,15 @@ def test_a_heist_is_unsigned_until_the_smuggler_is_caught():
         assert "/heist pull" in call(bot.board_cmd, User(CRAIG), kind="Smuggler - Free Trader",
                                      post="I took it").said()
         assert "once you are" in pull(NELL)
-        assert not s.open_heist(NELL) and pull(CRAIG) == ""        # the reply comes as a private follow-up
+        assert not s.open_secret("heist", NELL) and pull(CRAIG) == ""        # the reply comes as a private follow-up
         assert len(said) == 1 and "Longfall bell" in said[0] and "<@" not in said[0], said
         assert "this Season" in pull(CRAIG, "The other bell")
         assert "no heist" in call(bot.heist_caught, User(NELL), how="It was me all along.").said()
         call(bot.heist_caught, User(CRAIG), how="Caught on the sea wall.", by=User(NELL))
         aid = s.db.execute("SELECT MAX(id) FROM asks").fetchone()[0]
-        assert s.open_heist(CRAIG)                             # nothing is out until they agree
+        assert s.open_secret("heist", CRAIG)                             # nothing is out until they agree
         answer(aid, NELL)
-        assert not s.open_heist(CRAIG)
+        assert not s.open_secret("heist", CRAIG)
         assert any("<@1> took it" in x and "<@2>" in x for x in said), said
         assert "returned" in shown["embed"].title
     with_board(run)
@@ -716,7 +737,7 @@ def test_a_smuggler_can_own_up():
         master(s, CRAIG, "Smuggler")
         pull(CRAIG)
         assert "Written" in call(bot.heist_caught, User(CRAIG), how="I put it back myself.").last()
-        assert not s.open_heist(CRAIG) and "returned" in shown["embed"].title
+        assert not s.open_secret("heist", CRAIG) and "returned" in shown["embed"].title
     with_board(run)
 
 
@@ -727,13 +748,13 @@ def test_an_unsolved_heist_comes_out_when_the_season_ends():
 
         def step(week):
             at_week(week)
-            asyncio.run(bot.heists_step(bot.sheet.get(), bot.now_local(None)))
+            asyncio.run(bot.secrets_step(bot.sheet.get(), bot.now_local(None)))
 
         step(11)
-        assert s.open_heist(CRAIG) and len(said) == 1
+        assert s.open_secret("heist", CRAIG) and len(said) == 1
         step(12)
         step(12)
-        assert not s.open_heist(CRAIG)
+        assert not s.open_secret("heist", CRAIG)
         assert len(said) == 2 and "never caught" in said[1] and "<@1> took it" in said[1], said
     with_board(run)
 
@@ -752,7 +773,60 @@ def test_a_failed_heist_uses_nothing_up():
         pass
     finally:
         bot.say = say
-    assert not s.master_uses(CRAIG) and not s.open_heist(CRAIG)
+    assert not s.master_uses(CRAIG) and not s.open_secret("heist", CRAIG)
+
+
+# ---------- the disguise ----------
+
+def dress(sent, ok=True):
+    """Craig dresses Nell as a stranger. sent collects the private messages."""
+    async def dm(uid, text, view=None):
+        sent.append((uid, text))
+        return ok
+
+    bot.dm = dm
+    return call(bot.disguise_make, User(CRAIG), trainer=User(NELL), stranger="Madame Vesper",
+                about="A widow with too many trunks.").last()
+
+
+def test_a_disguise_is_secret_until_it_is_found_out():
+    def run(s, shown):
+        real, sent = bot.dm, []
+        try:
+            master(s, CRAIG, "Costumer")
+            assert "/disguise make" in call(bot.board_cmd, User(CRAIG), kind="Costumer - Designer",
+                                            post="It is Nell").said()
+            assert "privately" in dress(sent)
+            assert sent[-1][0] == NELL and not said and not s.master_uses(CRAIG)
+            answer(1, NELL)
+            assert len(said) == 1 and "Madame Vesper" in said[0] and "<@" not in said[0], said
+            assert sent[-1][0] == CRAIG and "said yes" in sent[-1][1]
+            assert len(s.master_uses(CRAIG)) == 1
+            assert "another player" in call(bot.disguise_unmasked, User(NELL), how="She saw the ring.",
+                                            by=User(CRAIG)).said()
+            call(bot.disguise_unmasked, User(NELL), how="She saw the ring.", by=User(FINN))
+            answer(2, FINN)
+            assert "<@2> all along, dressed by <@1>" in said[-1] and "<@3>" in said[-1], said
+            assert "unmasked" in shown["embed"].title and not s.open_secret("disguise", NELL)
+        finally:
+            bot.dm = real
+    with_board(run)
+
+
+def test_a_disguise_refused_or_undeliverable_costs_nothing():
+    def run(s, shown):
+        real, sent = bot.dm, []
+        try:
+            master(s, CRAIG, "Costumer")
+            assert "direct messages" in dress(sent, ok=False)
+            assert s.ask(1)["status"] == "blocked"
+            dress(sent)
+            answer(2, NELL, yes=False)
+            assert sent[-1][0] == CRAIG and "rather not" in sent[-1][1]
+            assert not said and not s.master_uses(CRAIG)
+        finally:
+            bot.dm = real
+    with_board(run)
 
 
 # ---------- the book ----------

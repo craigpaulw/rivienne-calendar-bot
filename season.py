@@ -29,8 +29,10 @@ WEEKS_AHEAD = 12          # how far ahead a Skywatcher can claim a week
 CHOSEN_POKEMON_JOBS = ("Ranger", "Rancher")
 
 # Jobs whose Chronicle entry can have a later part: who came, who found what, who broke the
-# truce, who closed the case. Adding one never uses the effect again.
-FOLLOW_UP_JOBS = ("Caller", "Coastguard", "Envoy", "Officer")
+# truce, who closed the case, who found the secret, who set the ballad straight, who brought the
+# cure, how the fear was faced, what the storm changed. Adding one never uses the effect again.
+FOLLOW_UP_JOBS = ("Caller", "Coastguard", "Envoy", "Officer", "Builder", "Musician", "Nurse",
+                  "Mystic", "Skywatcher")
 
 
 @dataclass

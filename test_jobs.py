@@ -15,11 +15,11 @@ HEADER_NOTE = "Jobs - the twenty-one, fixed. Rank names are the Job's own;"
 BOARD = "Post it to the Board; it does not go in the Chronicle."
 JOB_ROWS = [
     ["Builder", "Anywhere", "Hand", "Rigger", "Master Builder", "e", "r", "Yes"],
-    ["Costumer", "Anywhere", "Cutter", "Tailor", "Designer", "e", "r", "Yes"],
+    ["Costumer", "Anywhere", "Cutter", "Tailor", "Designer", "Post the stranger to the Board.", "r", "Yes"],
     ["Caller", "Anywhere", "Bell", "Voice", "Herald", "e", "r", "Yes"],
     ["Writer", "Anywhere", "Scribbler", "Author", "Biographer", "e", "r", "Yes"],
     ["Artist", "Anywhere", "Sketcher", "Maker", "Laureate", "e", "r", "Yes"],
-    ["Musician", "Anywhere", "Strummer", "Accompanist", "Bandleader", BOARD, "r", "No"],
+    ["Musician", "Anywhere", "Strummer", "Accompanist", "Bandleader", "e", "r", "Yes"],
     ["Mystic", "Anywhere", "Reader", "Medium", "Oracle", "e", "r", "Yes"],
     ["Shrinewarden", "Hill, Beach, Glacier, Volcano, Desert", "Novice", "Tender", "Elder", "e", "r", "Yes"],
     ["Gravekeeper", "Anywhere", "Gravedigger", "Sexton", "Undertaker", "e", "r", "Yes"],
@@ -31,7 +31,7 @@ JOB_ROWS = [
     ["Officer", "Anywhere", "Cadet", "Sergeant", "Inspector", "e", "r", "Yes"],
     ["Envoy", "Anywhere", "Page", "Emissary", "Ambassador", "e", "r", "Yes"],
     ["Ranger", "Anywhere but City", "Apprentice", "Tracker", "Wayfinder", "Nothing is written down.", "r", "No"],
-    ["Skywatcher", "Anywhere", "Watch", "Weatherwise", "Stormcaller", BOARD, "r", "No"],
+    ["Skywatcher", "Anywhere", "Watch", "Weatherwise", "Stormcaller", "Post it to the Board.", "r", "Yes"],
     ["Researcher", "Anywhere", "Assistant", "Fellow", "Professor", "e", "r", "Yes"],
     ["Nurse", "Anywhere", "Aide", "Attendant", "Physician", "e", "r", "Yes"],
     ["Rancher", "Woods, Hill, City", "Yardhand", "Drover", "Yardmaster", "Nothing is written down.", "r", "No"],
@@ -83,9 +83,9 @@ ROWS = ([["", "", "", "", "", "", "", ""],
            ["Tag", "Effect"], ["Fast", "+2 Init Mod"], [], []]
         + TELL_ROWS)
 
-# The six Jobs whose Master effect only posts to the Board, or writes nothing.
-NOT_IN_CHRONICLE = {"Musician", "Bookmaker", "Fixer", "Skywatcher", "Ranger", "Rancher"}
-ON_THE_BOARD = {"Musician", "Bookmaker", "Fixer", "Skywatcher", "Smuggler"}
+# The four Jobs whose Master effect only posts to the Board, or writes nothing.
+NOT_IN_CHRONICLE = {"Bookmaker", "Fixer", "Ranger", "Rancher"}
+ON_THE_BOARD = {"Costumer", "Bookmaker", "Fixer", "Skywatcher", "Smuggler"}
 
 
 def via_csv(rows):
@@ -290,7 +290,7 @@ def test_every_where_renders():
 def test_chronicle_kinds():
     d = jobs.parse(via_csv(ROWS))
     kinds = d.chronicle_kinds()
-    assert len(kinds) == 15, kinds
+    assert len(kinds) == 17, kinds
     assert "Writer - Biographer" in kinds
     assert "Innkeeper - Host" in kinds
     assert "Gravekeeper - Undertaker" in kinds

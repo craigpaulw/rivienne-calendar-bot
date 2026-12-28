@@ -84,9 +84,9 @@ CREATE TABLE IF NOT EXISTS books(
   winner INTEGER, channel_id INTEGER, message_id INTEGER, at TEXT);
 CREATE TABLE IF NOT EXISTS bets(
   book_id INTEGER, user_id INTEGER, pick INTEGER, forfeit TEXT, PRIMARY KEY(book_id, user_id));
-CREATE TABLE IF NOT EXISTS heists(
-  id INTEGER PRIMARY KEY, smuggler INTEGER, what TEXT, place TEXT, season INTEGER,
-  status TEXT DEFAULT 'open', channel_id INTEGER, message_id INTEGER, at TEXT);
+CREATE TABLE IF NOT EXISTS secrets(
+  id INTEGER PRIMARY KEY, kind TEXT, author INTEGER, wearer INTEGER, what TEXT, about TEXT,
+  season INTEGER, status TEXT DEFAULT 'open', channel_id INTEGER, message_id INTEGER, at TEXT);
 CREATE TABLE IF NOT EXISTS landmark_agreed(
   landmark_id INTEGER, user_id INTEGER, PRIMARY KEY(landmark_id, user_id));
 """
@@ -670,37 +670,39 @@ class Store:
     def bets(self, bid):
         return self.db.execute("SELECT * FROM bets WHERE book_id=? ORDER BY rowid", (bid,)).fetchall()
 
-    # The Smuggler's heist
-    def add_heist(self, smuggler, what, place, season):
-        cur = self.db.execute("INSERT INTO heists(smuggler,what,place,season,at) VALUES(?,?,?,?,?)",
-                              (smuggler, what, place, season, now_iso()))
+    # Secrets the Board keeps: a Smuggler's heist, or the Trainer inside a Costumer's disguise
+    def add_secret(self, kind, author, what, about, season, wearer=None):
+        cur = self.db.execute(
+            "INSERT INTO secrets(kind,author,wearer,what,about,season,at) VALUES(?,?,?,?,?,?,?)",
+            (kind, author, wearer, what, about, season, now_iso()))
         self.db.commit()
         return cur.lastrowid
 
-    def drop_heist(self, hid):
-        self.db.execute("DELETE FROM heists WHERE id=?", (hid,))
+    def drop_secret(self, sid):
+        self.db.execute("DELETE FROM secrets WHERE id=?", (sid,))
         self.db.commit()
 
-    def set_heist_message(self, hid, channel_id, message_id):
-        self.db.execute("UPDATE heists SET channel_id=?, message_id=? WHERE id=?",
-                        (channel_id, message_id, hid))
+    def set_secret_message(self, sid, channel_id, message_id):
+        self.db.execute("UPDATE secrets SET channel_id=?, message_id=? WHERE id=?",
+                        (channel_id, message_id, sid))
         self.db.commit()
 
-    def heist(self, hid):
-        return self.db.execute("SELECT * FROM heists WHERE id=?", (hid,)).fetchone()
+    def secret(self, sid):
+        return self.db.execute("SELECT * FROM secrets WHERE id=?", (sid,)).fetchone()
 
-    def open_heist(self, smuggler, hid=None):
-        """This Smuggler's heist under way, or None. With hid, only if it is that one."""
-        r = self.db.execute("SELECT * FROM heists WHERE smuggler=? AND status='open'", (smuggler,)).fetchone()
-        return r if r and hid in (None, r["id"]) else None
+    def open_secret(self, kind, user):
+        """The open one this player made or wears, or None."""
+        return self.db.execute(
+            "SELECT * FROM secrets WHERE kind=? AND status='open' AND (author=? OR wearer=?) ORDER BY id",
+            (kind, user, user)).fetchone()
 
-    def open_heists(self, before):
-        """Heists still open from a Season earlier than this one."""
-        return self.db.execute("SELECT * FROM heists WHERE status='open' AND season<? ORDER BY id",
+    def open_secrets(self, before):
+        """Secrets still open from a Season earlier than this one."""
+        return self.db.execute("SELECT * FROM secrets WHERE status='open' AND season<? ORDER BY id",
                                (before,)).fetchall()
 
-    def end_heist(self, hid, status):
-        self.db.execute("UPDATE heists SET status=? WHERE id=?", (status, hid))
+    def end_secret(self, sid):
+        self.db.execute("UPDATE secrets SET status='out' WHERE id=?", (sid,))
         self.db.commit()
 
     # Landmarks
@@ -815,7 +817,8 @@ class Store:
         d.execute("DELETE FROM master_uses WHERE user_id=?", (user,))
         d.execute("DELETE FROM landmark_claims WHERE claimant=? AND passed=0", (user,))
         d.execute("DELETE FROM asks WHERE author=? AND status='open'", (user,))
-        d.execute("UPDATE heists SET status='dropped' WHERE smuggler=? AND status='open'", (user,))
+        d.execute("UPDATE secrets SET status='dropped' WHERE status='open' AND (author=? OR wearer=?)",
+                  (user, user))
         d.execute("DELETE FROM bets WHERE user_id=? AND book_id IN "
                   "(SELECT id FROM books WHERE winner IS NULL)", (user,))
         d.execute("INSERT INTO resets VALUES(?,?,?,?)", (user, by, n, now_iso()))
