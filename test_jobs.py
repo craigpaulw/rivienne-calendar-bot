@@ -77,7 +77,7 @@ for n in range(max(len(SHRINE_TELLS), len(JOB_TELLS))):
 
 ROWS = ([["", "", "", "", "", "", "", ""],
          [HEADER_NOTE, "", "", "", "", "", "", ""],
-         ["Job", "Where", "Rank 1", "Rank 2", "Master", "Master effect", "Remit", "Chronicle entry"]]
+         ["Job", "Where", "Rank 1", "Rank 2", "Master", "Master effect", "Ways into a scene", "Chronicle entry"]]
         + JOB_ROWS
         + [[], ["Move Tags - the fourteen Tags", "", "", "", "", "", "", ""],
            ["Tag", "Effect"], ["Fast", "+2 Init Mod"], [], []]

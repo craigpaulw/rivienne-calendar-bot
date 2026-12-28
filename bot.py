@@ -515,15 +515,15 @@ def job_embed(member, j, row, c, data=None):
     if warden and shrine:
         title = f"{j.name} - {j.title(rank)} of the {shrine} Shrine"
     group = logic.job_group(j.name)
-    desc = j.remit
+    desc = j.ways
     if group:
-        desc = f"*{group} Job.* {logic.GROUP_LINES.get(group, '')}".rstrip() + "\n\n" + j.remit
+        desc = f"*{group} Job.* {logic.GROUP_LINES.get(group, '')}".rstrip() + "\n\n" + j.ways
     emb = discord.Embed(title=title, description=desc[:4000], colour=0x7B3FE4)
 
-    # A Job whose Remit works everywhere says nothing useful here, so the line is left off.
+    # A Job that works everywhere says nothing useful here, so the line is left off.
     place = where_text(j, biome, shrine)
     if place.strip().lower() != "anywhere":
-        emb.add_field(name="Where your Remit applies", value=place, inline=False)
+        emb.add_field(name="Where you usually work", value=place, inline=False)
 
     if warden and shrine:
         emb.add_field(name="Shrine you tend", value=logic.shrine_label(shrine), inline=False)
@@ -705,7 +705,7 @@ class BiomeSelect(discord.ui.Select):
         store.set_job(interaction.user.id, rowget(row, "job"), biome, rowget(row, "shrine"))
         self.view.stop()
         await redraw(interaction, f"Your house stands in **{logic.SUBREGION[biome]} ({biome})**. "
-                                  f"That is where your Remit lets you turn up uninvited.")
+                                  f"That is where you usually work.")
 
 
 class ShrineSelect(discord.ui.Select):
@@ -965,7 +965,7 @@ async def job_cmd(interaction: discord.Interaction, job: str = None, biome: str 
         note += ("A **Shrinewarden** tends one shrine at a time. Pick yours below - you can "
                  "switch whenever you like, and each shrine keeps its own rank.\n")
     elif j.picks_biome and not biome:
-        note += f"**{j.name}**'s Remit applies in one biome. Pick where your house stands below.\n"
+        note += f"The **{j.name}** works in one biome. Pick where your house stands below.\n"
     if role_note:
         note += role_note + "\n"
     await interaction.response.send_message(
@@ -1048,7 +1048,7 @@ async def jobscene_cmd(interaction: discord.Interaction, job: str = None):
             row = store.job_choice(interaction.user.id)
             note = f"Your Job is now **{j.name}**.\n" + (role_note + "\n" if role_note else "")
             if j.picks_biome:
-                note += (f"**{j.name}**'s Remit applies in one biome - run `/job` when you get a "
+                note += (f"The **{j.name}** works in one biome - run `/job` when you get a "
                          f"moment and pick where your house stands.\n")
     else:
         if not row:

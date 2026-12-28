@@ -944,7 +944,7 @@ def test_a_job_tell_cannot_be_taken_early():
     assert len(s.tells(CRAIG, job="Writer")) == 1
 
 
-def test_tells_and_master_survive_a_job_switch_but_the_remit_does_not():
+def test_tells_and_master_survive_a_job_switch_but_the_ways_in_do_not():
     s = setup(trainers=[NELL_T])
     job_at(s, "Writer", 32)
     sel = run_job(User(CRAIG)).response.view.children[0]
@@ -952,7 +952,7 @@ def test_tells_and_master_survive_a_job_switch_but_the_remit_does_not():
     asyncio.run(sel.callback(Interaction(User(CRAIG))))
     run_job(User(CRAIG), job="Nurse")
     i = run_job(User(CRAIG))
-    assert i.response.embed.description.endswith("r")          # the Nurse's Remit only
+    assert i.response.embed.description.endswith("r")          # the Nurse's own ideas only
     assert "Nurse" in i.response.embed.title
     f = fields(run_profile(User(CRAIG)).response.embed)
     assert "fill in behind them" in f["Tells"]                  # the Writer tell is kept

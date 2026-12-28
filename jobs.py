@@ -2,7 +2,7 @@
 
 The Jobs live on the Character Sheet, not on the Calendar Bot's own content sheet, because the
 Player Handbook and the Character Sheet are the master copy. Keeping a second list in here would
-drift the first time a Remit is reworded.
+drift the first time a Job is reworded.
 """
 import csv
 import io
@@ -45,7 +45,7 @@ class Job:
     rank2: str
     master: str
     effect: str
-    remit: str
+    ways: str            # reasons to turn up, questions to ask, details to add
     chronicle: bool = True
 
     @property
