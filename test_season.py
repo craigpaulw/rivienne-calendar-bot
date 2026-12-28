@@ -69,7 +69,7 @@ def setup(start=FIRST, **kw):
     return s
 
 
-def master(s, user, job, scenes=24):
+def master(s, user, job, scenes=32):
     for k in range(scenes):
         s.add_job_scene(user, job, 99, f"{job}{user}-{k}", hash((job, user, k)) % 10**9)
 
@@ -349,7 +349,7 @@ def test_only_a_master_may_use_one():
     master(s, CRAIG, "Builder", 23)
     kw = dict(kind="Builder - Master Builder", entry="The loose board.", place="Longfall hall")
     assert "once you are a **Master Builder**" in call(bot.chronicle_cmd, User(CRAIG), **kw).said()
-    master(s, CRAIG, "Builder", 24)
+    master(s, CRAIG, "Builder", 32)
     assert call(bot.chronicle_cmd, User(CRAIG), **kw).response.view
 
 

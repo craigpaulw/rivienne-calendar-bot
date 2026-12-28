@@ -686,7 +686,7 @@ def test_one_tell_at_tender_and_a_second_at_elder():
     assert p.response.edited["view"] is None
     # on to Elder
     warden_at_rank(s, "Thunder", 0)
-    for n in range(24):
+    for n in range(32):
         press(claim(s, thread=3000 + n, job="Shrinewarden", shrine="Thunder"), User(3000 + n))
     i2 = run_job(User(CRAIG))
     sel2 = i2.response.view.children[0]
@@ -859,7 +859,7 @@ def test_profile_shows_a_wardens_shrine_and_tells():
     sel._values = ["S2"]
     asyncio.run(sel.callback(Interaction(User(CRAIG))))
     f = {x.name: x.value for x in run_profile(User(CRAIG)).response.embed.fields}
-    assert f["Jobs"].startswith("Shrinewarden - Tender of the Sea Shrine (now): 8 scenes, 16 more to "), f["Jobs"]
+    assert f["Jobs"].startswith("Shrinewarden - Tender of the Sea Shrine (now): 8 scenes, 24 more to "), f["Jobs"]
     assert "tide is turning" in f["Tells"]
 
 
@@ -920,7 +920,7 @@ def test_job_tell_pick_then_a_second_at_master():
     p = Interaction(User(CRAIG)); asyncio.run(sel.callback(p))
     assert [t["tell_id"] for t in s.tells(CRAIG, job="Writer")] == ["WRI2"]
     assert p.response.edited["view"] is None
-    job_at(s, "Writer", 24, base=6000)
+    job_at(s, "Writer", 32, base=6000)
     sel2 = run_job(User(CRAIG)).response.view.children[0]
     assert "WRI2" not in [o.value for o in sel2.options] and len(sel2.options) == 3
 
@@ -972,7 +972,7 @@ def test_settled_in_ranks_up_at_six_and_twentyfour_in_the_home_region():
     s = setup(trainers=[homegrown()])
     job_at(s, "Rancher", 6)                    # Woods, Hill, City: in Greenland
     assert any("Drover" in m for m in said), said
-    job_at(s, "Rancher", 18, base=7000)
+    job_at(s, "Rancher", 24, base=7000)
     assert any("Yardmaster" in m for m in said), said
 
 
@@ -1177,7 +1177,7 @@ def test_profile_class_commitment_path_and_every_job():
     assert f["Path"] == "Innate"
     jobs = f["Jobs"].splitlines()
     assert jobs[0].startswith("Nurse - Aide (now): 0 scenes"), jobs
-    assert jobs[1].startswith("Writer - ") and ": 10 scenes, 14 more to " in jobs[1], jobs
+    assert jobs[1].startswith("Writer - ") and ": 10 scenes, 22 more to " in jobs[1], jobs
     assert f["Calendar Stamps"].startswith("0"), f["Calendar Stamps"]
     assert "Stamps" not in f
 
