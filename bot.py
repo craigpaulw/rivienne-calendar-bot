@@ -1158,23 +1158,37 @@ async def handle_job_press(interaction, cid):
 
 # ---------- the public profile ----------
 
+async def retired_autocomplete(interaction: discord.Interaction, current: str):
+    return [app_commands.Choice(name=r["name"][:100], value=str(-r["id"])) for r in store.retired_all()
+            if current.lower() in r["name"].lower()][:25]
+
+
 @app_commands.command(name="profile", description="A Trainer's public profile")
-async def profile_cmd(interaction: discord.Interaction, player: discord.Member = None):
+async def profile_cmd(interaction: discord.Interaction, player: discord.Member = None, retired: str = None):
     """Only what anybody could learn from watching Contests and reading the Chronicle. No Moves,
     no stats, no builds, no Contest scores."""
+    old = None
+    if retired:
+        old = store.retired(int(retired)) if re.fullmatch(r"-\d{1,9}", retired) else None
+        if not old:
+            return await interaction.response.send_message(
+                "Pick the retired Trainer from the list.", ephemeral=True)
     who = player or interaction.user
+    uid = -old["id"] if old else who.id
     c = sheet.get()
     try:
         data = jobsheet.get()
     except Exception:
         data = None
     try:
-        t = rostersheet.by_discord(who.id)
+        t = (next((x for x in rostersheet.get() if x.name == old["name"]), None) if old
+             else rostersheet.by_discord(uid))
     except Exception:
         log.exception("could not read the roster")
         t = None
 
-    emb = discord.Embed(title=(t.name if (t and t.name) else who.display_name), colour=0x7B3FE4)
+    emb = discord.Embed(title=f"{old['name']} (retired)" if old else
+                        (t.name if (t and t.name) else who.display_name), colour=0x7B3FE4)
     if t and t.cls:
         # "Typecast (Ice)", "Homegrown (Greenland)": the class and what it committed to.
         emb.add_field(name="Class", value=t.cls + (f" ({t.committed})" if t.committed else ""))
@@ -1183,29 +1197,31 @@ async def profile_cmd(interaction: discord.Interaction, player: discord.Member =
     if t and t.path:
         emb.add_field(name="Path", value=t.path)
 
-    row = store.job_choice(who.id)
-    emb.add_field(name="Jobs", value=job_lines(c, who.id, data, row)[:1024], inline=False)
-    mine = tell_lines(who.id, data)
+    row = store.job_choice(uid)
+    emb.add_field(name="Jobs", value=job_lines(c, uid, data, row)[:1024], inline=False)
+    mine = tell_lines(uid, data)
     if mine:
         emb.add_field(name="Tells", value="\n".join(mine)[:1024], inline=False)
 
-    emb.add_field(name="Rivals", value=rival_lines(who.id)[:1024], inline=False)
-    hung = store.art_of(who.id)
+    emb.add_field(name="Rivals", value=rival_lines(uid)[:1024], inline=False)
+    hung = store.art_of(uid)
     if hung:
         emb.add_field(name="Works of art", value="\n".join(
             f"- {u['what']}" for u in hung[::-1])[:1024], inline=False)
-    emb.add_field(name="Awards", value=award_line(who.id)[:1024], inline=False)
-    emb.add_field(name="Keepsakes", value=keepsake_line(who.id)[:1024], inline=False)
-    stamps = store.count(who.id)
+    emb.add_field(name="Awards", value=award_line(uid)[:1024], inline=False)
+    emb.add_field(name="Keepsakes", value=keepsake_line(uid)[:1024], inline=False)
+    stamps = store.count(uid)
     rung = logic.rung_for(stamps, c.ladder)
-    byn = ([rung[1]] if rung else []) + store.bynames(who.id)
+    byn = ([rung[1]] if rung else []) + store.bynames(uid)
     emb.add_field(name="Bynames", value=", ".join(byn) if byn else "None yet", inline=False)
     nxt = logic.next_rung(stamps, c.ladder)
     emb.add_field(name="Calendar Stamps",
                   value=str(stamps) + (f" (next Byname at {nxt[0]})" if nxt else ""))
-    if not t:
+    if not t and not old:
         emb.set_footer(text="Trainer details come from the roster, which has no Discord ID for "
                             "this account yet.")
+    if old:
+        return await interaction.response.send_message(embed=emb)
     await interaction.response.send_message(embed=emb, view=menus.profile_view())
 
 
@@ -1243,9 +1259,22 @@ def record_text(wins, losses, draws):
     return text + (f", {n(draws, 'draw')}" if draws else "")
 
 
+def trainer_ref(user):
+    """How to write a Trainer in a post: a mention, or the name of a retired one."""
+    if user >= 0:
+        return f"<@{user}>"
+    r = store.retired(user)
+    return f"{r['name']} (retired)" if r else "a retired Trainer"
+
+
 def rival_lines(user):
     """/profile: each Rival with your head-to-head record, then open requests."""
     lines = []
+    if user < 0:
+        for r in store.past_rivals(user):
+            them = r["other"] if r["asker"] == user else r["asker"]
+            lines.append(f"{trainer_ref(them)}: {record_text(*store.rival_record(user, them))}")
+        return "\n".join(lines) or "None"
     for r in store.rivalry_rows(user):
         them = r["other"] if r["asker"] == user else r["asker"]
         if r["status"] == "rivals":
@@ -1284,7 +1313,8 @@ def take_results(message):
     """Count a Rival results post from the Contest Bot. Only pairs who are Rivals now count."""
     added = 0
     for winner, loser, draw in parse_results(message.content):
-        r = store.rivalry_between(winner, loser, ("rivals",))
+        winner, loser = (store.owner_at(u, message.id) for u in (winner, loser))
+        r = store.rivalry_between(winner, loser, ("rivals", "retired"))
         if r:
             store.add_rival_result(message.id, winner, loser, draw)
             added += 1
@@ -1310,7 +1340,7 @@ def take_awards(message):
     """Count an awards post from the Contest Bot."""
     won = parse_awards(message.content)
     for user, award in won:
-        store.add_award(message.id, user, award)
+        store.add_award(message.id, store.owner_at(user, message.id), award)
     return len(won)
 
 
@@ -1341,7 +1371,7 @@ def parse_keepsakes(text):
 def take_keepsakes(message):
     got = parse_keepsakes(message.content)
     for user, emoji, item, judge, colour in got:
-        store.add_keepsake(message.id, user, emoji, item, judge, colour)
+        store.add_keepsake(message.id, store.owner_at(user, message.id), emoji, item, judge, colour)
     return len(got)
 
 
@@ -1494,7 +1524,7 @@ def keepsakes_text(judge):
     holders = store.keepsake_holders(judge)
     if not holders:
         return f"Nobody holds a Keepsake from {judge} yet."
-    lines = [f"<@{u}> " + keepsake_text(*k) for u in holders
+    lines = [f"{trainer_ref(u)} " + keepsake_text(*k) for u in holders
              for k in store.keepsakes_of(u) if k[2] == judge]
     return (f"🎁 **Keepsakes from {judge}**\n" + "\n".join(lines))[:2000]
 
@@ -1525,16 +1555,18 @@ async def occasion_cmd(interaction: discord.Interaction, name: str, days: app_co
 
 
 class ConfirmReset(discord.ui.View):
-    def __init__(self, target, by):
+    def __init__(self, target, by, trainer):
         super().__init__(timeout=60)
-        self.target, self.by = target, by
+        self.target, self.by, self.trainer = target, by, trainer
 
-    @discord.ui.button(label="Reset to zero", style=discord.ButtonStyle.danger)
+    @discord.ui.button(label="Retire this Trainer", style=discord.ButtonStyle.danger)
     async def go(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.by:
             return await interaction.response.send_message("Not yours to confirm.", ephemeral=True)
         await interaction.response.defer(ephemeral=True)
-        n = store.reset_user(self.target.id, self.by)
+        self.stop()                      # before the work, so a second press cannot retire twice
+        n = store.reset_user(self.target.id, self.by, self.trainer)
+        await refresh_ledger()
         c = sheet.get()
         names = {nm for _, nm in c.ladder} | {r.byname for r in c.rules}
         try:
@@ -1546,19 +1578,36 @@ class ConfirmReset(discord.ui.View):
             for r in member.roles:
                 if r.name in names:
                     await member.remove_roles(r, reason="Trainer retired")
-        await interaction.followup.send(f"Reset {self.target.display_name}: {n} Stamps cleared.", ephemeral=True)
-        self.stop()
+        await interaction.followup.send(
+            f"**{self.trainer}** has retired with {n} Stamp{'' if n == 1 else 's'}. See their record with `/profile` and its "
+            f"`retired` box. {self.target.display_name}'s next Trainer starts clean: "
+            "**they can pick a Job with `/job` now.**", ephemeral=True)
 
 
-@tree.command(name="stamp-reset", description="Staff: set a player's Stamps back to zero (retired Trainer)", guild=GUILD)
-@app_commands.describe(player="The player whose Trainer has retired")
-async def reset_cmd(interaction: discord.Interaction, player: discord.Member):
+async def trainer_autocomplete(interaction: discord.Interaction, current: str):
+    try:
+        names = [t.name for t in rostersheet.get() if t.name and t.name != "?"]
+    except Exception:
+        log.exception("could not read the roster")
+        names = []
+    return [app_commands.Choice(name=n[:100], value=n[:100]) for n in names if current.lower() in n.lower()][:25]
+
+
+@tree.command(name="stamp-reset", description="Staff: retire a player's Trainer, so their next one starts clean",
+              guild=GUILD)
+@app_commands.describe(player="The player whose Trainer has retired",
+                       trainer="The Trainer who is retiring, not the new one")
+@app_commands.autocomplete(trainer=trainer_autocomplete)
+async def reset_cmd(interaction: discord.Interaction, player: discord.Member,
+                    trainer: app_commands.Range[str, 1, 100]):
     if not staff_only(interaction):
         return await interaction.response.send_message("Staff only.", ephemeral=True)
     n = store.count(player.id)
     await interaction.response.send_message(
-        f"This clears {player.display_name}'s {n} Stamps, Bynames and open claims. Chronicle lines stay. Sure?",
-        view=ConfirmReset(player, interaction.user.id), ephemeral=True)
+        f"This retires **{trainer}**, played by {player.display_name}. Their {n} Stamps, Bynames, Jobs, Awards, "
+        f"Keepsakes and Rival records are kept under their name, and their Rivalries end. "
+        f"{player.display_name}'s next Trainer starts with none of it. Open claims close. Sure?",
+        view=ConfirmReset(player, interaction.user.id, trainer), ephemeral=True)
 
 
 # ---------- the Chronicle: every entry goes through here ----------
@@ -3148,7 +3197,12 @@ def take_rivalry_post(message):
     """This bot's own "are now Rivals" post: restores a Rivalry the database
     has no record of. Never touches a pair with any Rivalry on record."""
     m = NOW_RIVALS.search(message.content or "")
-    return bool(m) and store.restore_rivalry(int(m.group(1)), int(m.group(2)))
+    if not m:
+        return False
+    pair = [int(m.group(1)), int(m.group(2))]
+    if any(store.owner_at(u, message.id) != u for u in pair):
+        return False                     # one of them has retired since, and the Rivalry with them
+    return store.restore_rivalry(*pair)
 
 
 BOARD_TAKERS = ((RESULTS_HEAD, take_results), (AWARDS_HEAD, take_awards),

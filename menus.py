@@ -597,9 +597,12 @@ def setup(bot_module):
         await B.job_cmd.callback(interaction)
 
     @tree.command(name="profile", description="A Trainer's profile, your Stamps, and this Season", guild=guild)
-    @app_commands.describe(player="Whose profile to show. Leave empty for your own")
-    async def profile_command(interaction: discord.Interaction, player: discord.Member = None):
-        await B.profile_cmd.callback(interaction, player)
+    @app_commands.describe(player="Whose profile to show. Leave empty for your own",
+                           retired="A retired Trainer's profile instead")
+    @app_commands.autocomplete(retired=B.retired_autocomplete)
+    async def profile_command(interaction: discord.Interaction, player: discord.Member = None,
+                              retired: str = None):
+        await B.profile_cmd.callback(interaction, player, retired)
 
     @tree.command(name="rival", description="Ask a Trainer to be your Rival, or end a Rivalry", guild=guild)
     @app_commands.describe(player="The Trainer")
