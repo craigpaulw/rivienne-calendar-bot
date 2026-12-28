@@ -98,13 +98,13 @@ PROMPTS = {
         "You are offered double to turn round.",
         "Something you carried turns up somewhere it should not be.",
     ],
-    "Coastguard": [
-        "Somebody went out and has not come back.",
-        "A Trainer's Pokémon is in the water and the Trainer is going in after it.",
-        "A false alarm, called by somebody who has called three before.",
-        "You reach them in time and they are furious with you.",
-        "The weather turned faster than the Skywatcher said it would.",
-        "Somebody who owes you their life is pretending not to see you.",
+    "Captain": [
+        "Somebody wants to leave tonight, and will not say why.",
+        "You are a hand short, and only the wrong person has offered.",
+        "A passenger is not who they said they were.",
+        "You are overdue, and somebody has been waiting on the dock all day.",
+        "Something has come aboard that nobody remembers loading.",
+        "Somebody asks to go where you swore you would never go again.",
     ],
     "Envoy": [
         "Two sides want the same table and neither will move.",
@@ -114,13 +114,13 @@ PROMPTS = {
         "One side leaves, and the other asks you to follow.",
         "A truce you brokered is quietly broken, and nobody will say who.",
     ],
-    "Officer": [
-        "Somebody reports a missing thing and will not say what it was worth.",
-        "You find the thing, and it was never missing.",
-        "Two reports contradict each other and both people are sure.",
-        "A Trainer confesses to something you were not looking into.",
-        "You get there first, and somebody has already been through it.",
-        "The one person who saw it will not talk to you.",
+    "Vigilante": [
+        "Somebody thanks you for a thing you did not do.",
+        "The person you caught turns out to have had a good reason.",
+        "A child has worked out who you are.",
+        "Somebody is wearing your mask, and doing it badly.",
+        "You put something back, and its owner is furious.",
+        "A friend tells you exactly what they think of masked heroes.",
     ],
     "Ranger": [
         "Something is where it should not be.",
@@ -138,13 +138,13 @@ PROMPTS = {
         "Somebody wants you to leave their Pokémon out of the study.",
         "The survey comes back with one answer you cannot explain.",
     ],
-    "Skywatcher": [
-        "Every sign says one thing and the sky says another.",
-        "A Contest tomorrow, and you have to make the call tonight.",
-        "Somebody wants you to say it will be fine.",
-        "You were wrong last week and everybody remembers.",
-        "Something is coming that you have not seen before.",
-        "Nobody is listening and the weather is turning.",
+    "Daredevil": [
+        "Somebody has done it before you, and did it better.",
+        "A Trainer wants to come with you, and is plainly terrified.",
+        "It went wrong last time, and you are asked to try it again.",
+        "Somebody who cares about you asks you not to.",
+        "You are stuck halfway, with an audience.",
+        "A younger Trainer has started copying you.",
     ],
     "Innkeeper": [
         "Somebody has been staying a great deal longer than they said they would.",
@@ -154,13 +154,13 @@ PROMPTS = {
         "A regular stops coming and nobody will say why.",
         "You are asked to say whether somebody was here on a particular night.",
     ],
-    "Nurse": [
-        "A Pokémon is hiding an injury, and its Trainer either does not know or will not say.",
-        "Somebody brings you a Pokémon that is not theirs.",
-        "You have two and time for one.",
-        "A Trainer wants something from you that you should not give them.",
-        "A Pokémon you treated months ago is on the floor tonight.",
-        "You are the only one who noticed.",
+    "Matchmaker": [
+        "Two people you brought together are no longer speaking.",
+        "Somebody asks you to find them a rival.",
+        "Somebody is trying to do it to you.",
+        "Two strangers have the same half of a story.",
+        "A shy Trainer will only talk to you, and that is the problem.",
+        "You got it completely wrong, and they are getting on perfectly.",
     ],
     "Rancher": [
         "A Pokémon left with you a Season ago and nobody has come back for it.",

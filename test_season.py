@@ -18,12 +18,12 @@ OTTO, PIA = 5, 6
 SEASON = "Once per Season, you do a thing. It goes into the Chronicle."
 BOARD = "Once per Season, you do a thing. Post it to the Board; it does not go in the Chronicle."
 EFFECTS = {      # the printed limits, on the test sheet's Jobs
-    "Bookmaker": BOARD, "Musician": SEASON, "Mystic": SEASON, "Nurse": SEASON,
-    "Skywatcher": "Once a Season. Bring down a storm. Post it to the Board.",
+    "Bookmaker": BOARD, "Musician": SEASON, "Mystic": SEASON, "Matchmaker": SEASON,
+    "Daredevil": "Once a Season. Start a race. Post it to the Board.",
     "Costumer": "Once a Season. Disguise a Trainer. Post the stranger to the Board.",
-    "Builder": SEASON, "Caller": SEASON, "Coastguard": SEASON,
+    "Builder": SEASON, "Caller": SEASON, "Captain": SEASON,
     "Writer": "Once per Trainer, ever, you give a Trainer a Byname. It goes into the Chronicle.",
-    "Officer": SEASON, "Artist": SEASON,
+    "Vigilante": SEASON, "Artist": SEASON,
     "Innkeeper": "Once ever, you open the house: name it. It goes into the Chronicle.",
     "Rancher": "Once per Season, for each Trainer, you breed a specific Pokémon. Nothing is written down.",
     "Ranger": "Once per Season, you name one wild Pokémon. Nothing is written down.",
@@ -373,13 +373,13 @@ def test_a_cancelled_entry_costs_nothing():
 
 def test_an_update_adds_to_a_case_without_using_it_again():
     s = setup()
-    master(s, CRAIG, "Officer")
-    kind = "Officer - Inspector"
+    master(s, CRAIG, "Vigilante")
+    kind = "Vigilante - Legend"
     assert "not used" in call(bot.chronicle_cmd, User(CRAIG), kind=kind, entry="Nell did it.", update=True).said()
     confirm(call(bot.chronicle_cmd, User(CRAIG), kind=kind, entry="The trophy is gone."))
     assert "add to my entry" in call(bot.chronicle_cmd, User(CRAIG), kind=kind, entry="Nell did it.").said()
     confirm(call(bot.chronicle_cmd, User(CRAIG), kind=kind, entry="Nell did it.", update=True))
-    assert any("Officer - Inspector (update)" in x for x in said)
+    assert any("Vigilante - Legend (update)" in x for x in said)
     assert len(s.master_uses(CRAIG)) == 1
 
 
@@ -413,8 +413,8 @@ def test_a_house_goes_on_the_map_and_never_falls_quiet():
 
 def test_a_board_effect_once_a_season():
     s = setup()
-    master(s, CRAIG, "Skywatcher")
-    kw = dict(kind="Skywatcher - Stormcaller", post="Red fog.", weather="a deep fog", region="Longfall")
+    master(s, CRAIG, "Daredevil")
+    kw = dict(kind="Daredevil - Record-holder", post="Red fog.")
     assert "Posted" in call(bot.board_cmd, User(CRAIG), week="2027-01-11", **kw).said()
     assert "already used" in call(bot.board_cmd, User(CRAIG), week="2027-01-18", **kw).said()
 
@@ -504,11 +504,11 @@ def test_a_rancher_needs_the_owner_to_agree():
 # ---------- agreement ----------
 
 def case(s, *named):
-    """Craig's Officer writes a case that names these players. Returns the request's number."""
-    if not s.job_scene_count(CRAIG, "Officer"):
-        master(s, CRAIG, "Officer")
+    """Craig's Vigilante writes a case that names these players. Returns the request's number."""
+    if not s.job_scene_count(CRAIG, "Vigilante"):
+        master(s, CRAIG, "Vigilante")
     kw = {f"named{n}": User(u) for n, u in enumerate(named, 1)}
-    confirm(call(bot.chronicle_cmd, User(CRAIG), kind="Officer - Inspector", entry="The trophy is gone.", **kw))
+    confirm(call(bot.chronicle_cmd, User(CRAIG), kind="Vigilante - Legend", entry="The trophy is gone.", **kw))
     return s.db.execute("SELECT MAX(id) FROM asks").fetchone()[0]
 
 
@@ -573,8 +573,8 @@ def test_a_gathering_earns_stamps_for_a_week():
 
 def test_a_wreck_goes_on_the_map():
     s = setup()
-    master(s, CRAIG, "Coastguard")
-    kw = dict(kind="Coastguard - Captain", entry="She went down in the fog.")
+    master(s, CRAIG, "Captain")
+    kw = dict(kind="Captain - Admiral", entry="She went down in the fog.")
     assert "fill in its name" in call(bot.chronicle_cmd, User(CRAIG), **kw).said()
     confirm(call(bot.chronicle_cmd, User(CRAIG), place="The Marrow", region="Saltreach", **kw))
     assert stage(s, "The Marrow") == season.MAPPED
@@ -622,7 +622,7 @@ def test_a_work_of_art_can_be_about_nobody():
 
 def test_effects_that_end_later_take_an_update():
     s = setup()
-    for job in ("Builder", "Musician", "Mystic", "Nurse"):
+    for job in ("Builder", "Musician", "Mystic", "Matchmaker"):
         master(s, CRAIG, job)
         kind = next(k for k in bot.entry_types() if k.startswith(job))
         kw = dict(kind=kind, entry="A line about what happened.")
@@ -643,48 +643,43 @@ def test_a_fear_needs_the_trainer_it_belongs_to():
     assert s.master_uses(CRAIG)
 
 
-def test_a_storm_from_claim_to_aftermath():
+def test_a_big_week_from_booking_to_aftermath():
     s = setup()
-    master(s, CRAIG, "Skywatcher")
-    master(s, NELL, "Skywatcher")
-    kw = dict(kind="Skywatcher - Stormcaller", post="It rolls in red.")
-    assert "sub-region" in call(bot.board_cmd, User(CRAIG), week="2027-01-11", **kw).said()
-    kw["region"] = "Longfall"
-    assert "Pick the week" in call(bot.board_cmd, User(CRAIG), week=FIRST, **kw).said()      # already begun
+    master(s, CRAIG, "Daredevil")
+    master(s, NELL, "Daredevil")
+    kw = dict(kind="Daredevil - Record-holder", post="It rolls in red.")
+    assert "Pick your week" in call(bot.board_cmd, User(CRAIG), week=FIRST, **kw).said()      # already begun
     assert "`/board` first" in call(bot.chronicle_cmd, User(CRAIG), kind=kw["kind"],
                                     entry="The bridge is gone.").said()
-    assert "kind of weather" in call(bot.board_cmd, User(CRAIG), week="2027-01-11", **kw).said()
-    kw["weather"] = "a deep fog"
     assert "Posted" in call(bot.board_cmd, User(CRAIG), week="2027-01-11", **kw).said()
-    assert "Another Skywatcher" in call(bot.board_cmd, User(NELL), week="2027-01-11", **kw).said()
+    assert "That week is taken" in call(bot.board_cmd, User(NELL), week="2027-01-11", **kw).said()
     assert "Posted" in call(bot.board_cmd, User(NELL), week="2027-01-25", **kw).said()
 
     def tell(week, day=0):
         now = at_week(week) or bot.now_local(None) + timedelta(days=day)
-        asyncio.run(bot.weather_step(bot.sheet.get(), now))
+        asyncio.run(bot.big_week_step(bot.sheet.get(), now))
 
     said.clear()
     tell(0)
     assert not said
     tell(1)
     tell(1, 2)
-    assert len(said) == 1 and "The weather turns" in said[0] and "**A deep fog** over **Longfall" in said[0], said
+    assert len(said) == 1 and "This week on the island" in said[0] and "It rolls in red" in said[0], said
     tell(2)
     tell(2, 3)
-    assert len(said) == 2 and "<@1>" in said[1] and "has passed" in said[1], said
+    assert len(said) == 2 and "<@1>" in said[1] and "is over" in said[1], said
     assert call(bot.chronicle_cmd, User(CRAIG), kind=kw["kind"], entry="The bridge is gone.",
                 update=True).response.view
 
 
 def test_a_failed_post_frees_the_week():
     s = setup()
-    master(s, CRAIG, "Skywatcher")
+    master(s, CRAIG, "Daredevil")
 
     async def broken(channel_id, **kw):
         raise RuntimeError("Discord is down")
 
-    kw = dict(kind="Skywatcher - Stormcaller", post="Red fog.", weather="a deep fog", week="2027-01-11",
-              region="Longfall")
+    kw = dict(kind="Daredevil - Record-holder", post="Red fog.", week="2027-01-11")
     bot.say = broken
     try:
         call(bot.board_cmd, User(CRAIG), **kw)
@@ -913,6 +908,22 @@ def test_a_retired_trainer_starts_their_effects_again():
     s.add_master_use(CRAIG, "Artist", 1)
     s.reset_user(CRAIG, MASTER)
     assert not s.master_uses(CRAIG)
+
+
+def test_once_every_other_season():
+    assert season.effect_limit("Once every other Season. Steal one thing.") == "other"
+    assert season.effect_limit("Once a Season, for you and one other Trainer. Go.") == "season"
+    assert season.used_up("other", [2], 2) and season.used_up("other", [2], 3)
+    assert not season.used_up("other", [2], 4) and not season.used_up("other", [], 3)
+
+
+def test_replaced_jobs_keep_their_scenes():
+    s = setup()
+    s.db.execute("INSERT OR REPLACE INTO job_choice(user_id,job,biome,shrine,chosen_at) VALUES(?,?,'','','')", (CRAIG, "Nurse"))
+    s.db.execute("INSERT INTO job_scenes(user_id,job,partner_id,week,thread_id,shrine,at) "
+                 "VALUES(?,?,?,'w1',1,'','')", (CRAIG, "Nurse", NELL))
+    s._migrate()
+    assert s.job_choice(CRAIG)["job"] == "Matchmaker" and s.job_scene_count(CRAIG, "Matchmaker") == 1
 
 
 if __name__ == "__main__":

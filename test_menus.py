@@ -333,7 +333,7 @@ def test_every_master_effect_opens_from_the_job_card():
         assert any(w in got.text() for w in ("Posted", "Noted", "Asked", "gone", "open")), (name, got.text())
 
 
-SAMPLE = {"weather": "A deep fog", "entry": "Two lines about what happened.", "place": "The Long Hall", "post": "Someone find my brother.",
+SAMPLE = {"entry": "Two lines about what happened.", "place": "The Long Hall", "post": "Someone find my brother.",
           "what": "Growlithe", "question": "Who takes the Season?", "outcome1": "Nell, 2 to 1",
           "outcome2": "Finn, 3 to 1", "stranger": "Old Marrow", "about": "A pedlar nobody has met before."}
 
@@ -359,12 +359,12 @@ def press_filled(i, label):
 
 def test_a_used_effect_leaves_the_card_and_can_be_added_to():
     s = setup()
-    s.set_job(CRAIG, "Officer")
-    master(s, CRAIG, "Officer")
-    s.add_master_use(CRAIG, "Officer", 1, None, "The case")
+    s.set_job(CRAIG, "Vigilante")
+    master(s, CRAIG, "Vigilante")
+    s.add_master_use(CRAIG, "Vigilante", 1, None, "The case")
     i = command("job", CRAIG)
-    assert [x for x in i.labels() if x.startswith("Officer")] == ["Officer: add to my entry"]
-    i = press(command("chronicle", CRAIG), "Officer: add to my entry", entry="Nell closed the case at last.")
+    assert [x for x in i.labels() if x.startswith("Vigilante")] == ["Vigilante: add to my entry"]
+    i = press(command("chronicle", CRAIG), "Vigilante: add to my entry", entry="Nell closed the case at last.")
     assert "(update)" in i.text()
 
 
@@ -446,14 +446,13 @@ def test_the_board_scene_posts():
         assert title in said[-1]
 
 
-def test_a_storm_from_the_board():
+def test_a_big_week_from_the_board():
     s = setup()
-    s.set_job(CRAIG, "Skywatcher")
-    master(s, CRAIG, "Skywatcher")
+    s.set_job(CRAIG, "Daredevil")
+    master(s, CRAIG, "Daredevil")
     week = (season.date.fromisoformat(FIRST) + timedelta(days=7)).isoformat()
-    press(command("board", CRAIG), "Skywatcher", post="It comes in off the sea.", weather="A heatwave",
-          region=bot.REGION_NAMES[0], week=week)
-    assert "A heatwave" in s.get(f"weather:{week}")
+    press(command("board", CRAIG), "Daredevil", post="It comes in off the sea.", week=week)
+    assert "off the sea" in s.get(f"bigweek:{week}")
 
 
 def test_rivals_from_asking_to_ending():

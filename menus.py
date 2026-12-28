@@ -27,7 +27,7 @@ LANDMARK_KIND = "Landmark (founders)"
 WIN_KIND = "Master Contest win"
 EFFECT_WORDS = {"Ranger": "Name a wild Pokémon", "Rancher": "Breed a Pokémon",
                 "Bookmaker": "Open my book", "Smuggler": "Pull off a heist",
-                "Costumer": "Disguise a Trainer", "Skywatcher": "Bring down wild weather",
+                "Costumer": "Disguise a Trainer", "Daredevil": "Start a race",
                 "Fixer": "Ask for a job to be done"}
 
 
@@ -284,10 +284,10 @@ async def debts(interaction):
 def effect_done(member, j):
     """True when this Master effect can't be used now, whoever it would be for."""
     limit = season.effect_limit(j.effect)
-    if B.exempt(B.sheet.get(), member) or limit not in ("ever", "season"):
+    if B.exempt(B.sheet.get(), member) or limit not in ("ever", "season", "other"):
         return False
-    number = None if limit == "ever" else B.season_now(B.sheet.get()).number
-    return bool(B.store.master_uses(member.id, j.name, number))
+    used = [u["season"] for u in B.store.master_uses(member.id, j.name)]
+    return season.used_up(limit, used, B.season_now(B.sheet.get()).number)
 
 
 def effect_button(j):
@@ -442,15 +442,11 @@ def board_form(kind):
 
     async def go(interaction):
         boxes = [Box("post", "What are you putting up?", "long")]
-        if job == "Skywatcher":
-            boxes += [Box("weather", "What kind of weather?",
-                          hint="A storm, a heatwave, a deep fog, a night sky full of falling stars."),
-                      Box("region", "Where does it hit?", "list",
-                          options=[(n, n) for n in B.REGION_NAMES[:-1]]),
-                      Box("week", "Which week?", "list", options=await listed(B.week_autocomplete, interaction))]
+        if job in season.BIG_WEEK_JOBS:
+            boxes.append(Box("week", "Which week?", "list", options=await listed(B.week_autocomplete, interaction)))
             if not boxes[-1].options:
                 return await interaction.response.send_message(
-                    "Every week ahead already has its weather. Try again next week.", ephemeral=True)
+                    "Every week ahead is taken. Try again next week.", ephemeral=True)
         if job == "Fixer":
             boxes.append(Box("trainer", "Which Trainer is the job for?", "people"))
         await opens(kind if not job else EFFECT_WORDS.get(job, kind), B.board_cmd, boxes, kind=kind)(interaction)

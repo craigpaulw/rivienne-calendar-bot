@@ -108,6 +108,11 @@ ADDED_COLUMNS = [
 ]
 
 
+# Jobs replaced on 28 December 2026. Scenes already counted carry over to the new Job.
+REPLACED_JOBS = {"Coastguard": "Captain", "Officer": "Vigilante",
+                 "Skywatcher": "Daredevil", "Nurse": "Matchmaker"}
+
+
 def now_iso():
     return datetime.now(timezone.utc).isoformat()
 
@@ -153,6 +158,9 @@ class Store:
             cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
             if column not in cols:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        for old, new in REPLACED_JOBS.items():
+            for table in ("job_choice", "job_scenes", "job_claims", "job_tells", "master_uses"):
+                self.db.execute(f"UPDATE {table} SET job=? WHERE job=?", (new, old))
         self.db.commit()
 
     # meta

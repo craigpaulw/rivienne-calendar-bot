@@ -2,7 +2,7 @@
 
 The Jobs live on the Character Sheet, not on the Calendar Bot's own content sheet, because the
 Player Handbook and the Character Sheet are the master copy. Keeping a second list in here would
-drift the first time a Remit is reworded.
+drift the first time a Job is reworded.
 """
 import csv
 import io
@@ -23,8 +23,8 @@ NO_CHRONICLE = ("does not go in the chronicle", "not go in the chronicle",
 
 
 def posts_to_board(effect: str) -> bool:
-    """A Master effect that says to post it to the Board (Builder, Musician, Bookmaker,
-    Skywatcher, Fixer). Read off the effect text, so a reworded Job follows the sheet."""
+    """A Master effect that says to post it to the Board (such as a
+    Bookmaker's book). Read off the effect text, so a reworded Job follows the sheet."""
     return "to the board" in (effect or "").lower()
 
 
@@ -45,7 +45,7 @@ class Job:
     rank2: str
     master: str
     effect: str
-    remit: str
+    ways: str            # reasons to turn up, questions to ask, details to add
     chronicle: bool = True
 
     @property
