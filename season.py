@@ -32,9 +32,6 @@ CHOSEN_POKEMON_JOBS = ("Ranger", "Rancher")
 # truce, who closed the case. Adding one never uses the effect again.
 FOLLOW_UP_JOBS = ("Caller", "Coastguard", "Envoy", "Officer")
 
-# Jobs whose Master effect is written down nowhere, so /effect keeps the count.
-UNWRITTEN_JOBS = ("Smuggler", "Ranger", "Rancher")
-
 
 @dataclass
 class Season:

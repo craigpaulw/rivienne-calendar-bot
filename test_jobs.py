@@ -25,7 +25,7 @@ JOB_ROWS = [
     ["Gravekeeper", "Anywhere", "Gravedigger", "Sexton", "Undertaker", "e", "r", "Yes"],
     ["Bookmaker", "Anywhere", "Chalker", "Layer", "Banker",
      "Post the odds to the Board. It does not go in the Chronicle.", "r", "No"],
-    ["Smuggler", "Anywhere", "Mule", "Runner", "Free Trader", "Nothing is written down.", "r", "No"],
+    ["Smuggler", "Anywhere", "Mule", "Runner", "Free Trader", "Post it to the Board with no name on it.", "r", "Yes"],
     ["Fixer", "Anywhere", "Go-Between", "Associate", "Patron", BOARD, "r", "No"],
     ["Coastguard", "Beach, Glacier, Tropics, Marsh", "Deckhand", "Bosun", "Captain", "e", "r", "Yes"],
     ["Officer", "Anywhere", "Cadet", "Sergeant", "Inspector", "e", "r", "Yes"],
@@ -83,10 +83,9 @@ ROWS = ([["", "", "", "", "", "", "", ""],
            ["Tag", "Effect"], ["Fast", "+2 Init Mod"], [], []]
         + TELL_ROWS)
 
-# The seven Jobs whose Master effect posts to the Board, or writes nothing.
-NOT_IN_CHRONICLE = {"Musician", "Bookmaker", "Fixer", "Skywatcher",
-                    "Smuggler", "Ranger", "Rancher"}
-ON_THE_BOARD = {"Musician", "Bookmaker", "Fixer", "Skywatcher"}
+# The six Jobs whose Master effect only posts to the Board, or writes nothing.
+NOT_IN_CHRONICLE = {"Musician", "Bookmaker", "Fixer", "Skywatcher", "Ranger", "Rancher"}
+ON_THE_BOARD = {"Musician", "Bookmaker", "Fixer", "Skywatcher", "Smuggler"}
 
 
 def via_csv(rows):
@@ -193,7 +192,7 @@ def test_board_kinds():
     kinds = d.board_kinds()
     assert {k.split(" - ")[0] for k in kinds} == ON_THE_BOARD, kinds
     assert "Fixer - Patron" in kinds
-    for name in ("Smuggler", "Ranger", "Rancher"):
+    for name in ("Ranger", "Rancher"):
         assert not d.job(name).board and not d.job(name).chronicle, name
 
 
@@ -291,7 +290,7 @@ def test_every_where_renders():
 def test_chronicle_kinds():
     d = jobs.parse(via_csv(ROWS))
     kinds = d.chronicle_kinds()
-    assert len(kinds) == 14, kinds
+    assert len(kinds) == 15, kinds
     assert "Writer - Biographer" in kinds
     assert "Innkeeper - Host" in kinds
     assert "Gravekeeper - Undertaker" in kinds

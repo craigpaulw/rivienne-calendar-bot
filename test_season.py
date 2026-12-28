@@ -25,7 +25,7 @@ EFFECTS = {      # the printed limits, on the test sheet's Jobs
     "Innkeeper": "Once ever, you open the house: name it. It goes into the Chronicle.",
     "Rancher": "Once per Season, for each Trainer, you breed a specific Pokémon. Nothing is written down.",
     "Ranger": "Once per Season, you name one wild Pokémon. Nothing is written down.",
-    "Smuggler": "Once per Season, you open a back way. Nothing is written down."}
+    "Smuggler": "Once a Season. Pull off a heist. Post it to the Board with no name on it."}
 FIRST = "2027-01-04"     # the Monday at_week(0) stands on
 
 
@@ -417,16 +417,15 @@ def test_a_board_effect_once_a_season():
     assert "already used" in call(bot.board_cmd, User(CRAIG), **kw).said()
 
 
-def test_the_unwritten_three():
+def test_the_ranger_and_rancher_effects():
     s = setup()
-    for job in season.UNWRITTEN_JOBS:
+    for job in season.CHOSEN_POKEMON_JOBS:
         master(s, CRAIG, job)
 
     def use(job, what, trainer=None, **kw):
         return call(bot.effect_cmd, User(CRAIG), job=job, what=what, trainer=trainer, **kw).said()
 
-    assert "Noted" in use("Smuggler", "Under the sea wall")
-    assert "this Season" in use("Smuggler", "Another way")
+    assert "`/heist`" in use("Smuggler", "Under the sea wall")
     assert "one Trainer" in use("Rancher", "Growlithe")
     assert "`owner`" in use("Rancher", "Growlithe", User(NELL))
     assert "Noted" in use("Rancher", "Growlithe", User(NELL), owner=User(CRAIG))
@@ -664,6 +663,96 @@ def test_a_fixer_calls_in_debts():
     assert "Posted" in i.said() and "/debt repaid" in i.said()
     assert any("<@3> **Play a part in this job" in x for x in said), said
     assert sorted(d["debtor"] for d in s.debts_held(CRAIG)) == [NELL, FINN]
+
+
+# ---------- the heist ----------
+
+def with_board(fn):
+    """Runs fn(store, shown), where shown collects the edits made to a post on the Board."""
+    s, shown = setup(), {}
+
+    class Post:
+        async def edit(self, **kw):
+            shown.update(kw)
+
+    class Board:
+        async def fetch_message(self, mid):
+            return Post()
+
+    real, bot.bot.get_channel = bot.bot.get_channel, lambda cid: Board()
+    said.clear()
+    try:
+        fn(s, shown)
+    finally:
+        bot.bot.get_channel = real
+
+
+def pull(user, what="The Longfall bell"):
+    return call(bot.heist_pull, User(user), what=what, place="the hall").said()
+
+
+def test_a_heist_is_unsigned_until_the_smuggler_is_caught():
+    def run(s, shown):
+        master(s, CRAIG, "Smuggler")
+        assert "/heist pull" in call(bot.board_cmd, User(CRAIG), kind="Smuggler - Free Trader",
+                                     post="I took it").said()
+        assert "once you are" in pull(NELL)
+        assert not s.open_heist(NELL) and pull(CRAIG) == ""        # the reply comes as a private follow-up
+        assert len(said) == 1 and "Longfall bell" in said[0] and "<@" not in said[0], said
+        assert "this Season" in pull(CRAIG, "The other bell")
+        assert "no heist" in call(bot.heist_caught, User(NELL), how="It was me all along.").said()
+        call(bot.heist_caught, User(CRAIG), how="Caught on the sea wall.", by=User(NELL))
+        aid = s.db.execute("SELECT MAX(id) FROM asks").fetchone()[0]
+        assert s.open_heist(CRAIG)                             # nothing is out until they agree
+        answer(aid, NELL)
+        assert not s.open_heist(CRAIG)
+        assert any("<@1> took it" in x and "<@2>" in x for x in said), said
+        assert "returned" in shown["embed"].title
+    with_board(run)
+
+
+def test_a_smuggler_can_own_up():
+    def run(s, shown):
+        master(s, CRAIG, "Smuggler")
+        pull(CRAIG)
+        assert "Written" in call(bot.heist_caught, User(CRAIG), how="I put it back myself.").last()
+        assert not s.open_heist(CRAIG) and "returned" in shown["embed"].title
+    with_board(run)
+
+
+def test_an_unsolved_heist_comes_out_when_the_season_ends():
+    def run(s, shown):
+        master(s, CRAIG, "Smuggler")
+        pull(CRAIG)
+
+        def step(week):
+            at_week(week)
+            asyncio.run(bot.heists_step(bot.sheet.get(), bot.now_local(None)))
+
+        step(11)
+        assert s.open_heist(CRAIG) and len(said) == 1
+        step(12)
+        step(12)
+        assert not s.open_heist(CRAIG)
+        assert len(said) == 2 and "never caught" in said[1] and "<@1> took it" in said[1], said
+    with_board(run)
+
+
+def test_a_failed_heist_uses_nothing_up():
+    s = setup()
+    master(s, CRAIG, "Smuggler")
+
+    async def broken(channel_id, **kw):
+        raise RuntimeError("Discord is down")
+
+    bot.say = broken
+    try:
+        pull(CRAIG)
+    except RuntimeError:
+        pass
+    finally:
+        bot.say = say
+    assert not s.master_uses(CRAIG) and not s.open_heist(CRAIG)
 
 
 # ---------- the book ----------

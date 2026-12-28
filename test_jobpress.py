@@ -766,7 +766,7 @@ def test_entry_types_come_from_the_sheet():
     setup()
     kinds = bot.entry_types()
     assert kinds[:2] == ["Landmark (founders)", "Master Contest win"]
-    assert len(kinds) == 16, kinds
+    assert len(kinds) == 17, kinds
     assert "Writer - Biographer" in kinds
     assert not any(k.startswith("Rancher") for k in kinds)
 
@@ -780,7 +780,7 @@ def test_entry_types_fall_back_when_the_sheet_is_unreachable():
 
     bot.jobsheet = Broken()
     kinds = bot.entry_types()
-    assert len(kinds) == 16, kinds
+    assert len(kinds) == 17, kinds
     assert "Writer - Biographer" in kinds
     # and the safety net is exactly what the sheet would give
     setup()
@@ -1088,7 +1088,7 @@ def test_board_takes_the_board_jobs_only():
         said.clear()
         i = run_board(User(CRAIG), kind, **more)
         assert "Posted to the Board" in i.said(), (kind, i.said())
-    for kind in ("Smuggler - Free Trader", "Ranger - Wayfinder", "Rancher - Yardmaster",
+    for kind in ("Ranger - Wayfinder", "Rancher - Yardmaster",
                  "Builder - Master Builder", "Writer - Biographer"):
         i = run_board(User(CRAIG), kind)
         assert "not one of the Board's post kinds" in i.said(), kind
