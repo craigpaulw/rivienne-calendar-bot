@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS entries(
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS resets(
   user_id INTEGER, by_user INTEGER, stamps INTEGER, at TEXT);
+CREATE TABLE IF NOT EXISTS retired(
+  id INTEGER PRIMARY KEY, user_id INTEGER, name TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS job_choice(
   user_id INTEGER PRIMARY KEY, job TEXT, biome TEXT, chosen_at TEXT);
 CREATE TABLE IF NOT EXISTS job_scenes(
@@ -491,6 +493,12 @@ class Store:
             (user, user)).fetchall()
         return [r["other"] if r["asker"] == user else r["asker"] for r in rows]
 
+    def past_rivals(self, user):
+        """The Rivalries this Trainer still had when one of the two retired."""
+        return self.db.execute(
+            "SELECT * FROM rivalries WHERE status='retired' AND (asker=? OR other=?) ORDER BY id",
+            (user, user)).fetchall()
+
     def rivalry_rows(self, user):
         """This Trainer's live Rivalries and open requests, oldest first."""
         return self.db.execute(
@@ -816,37 +824,63 @@ class Store:
         return {r["user_id"] for r in self.db.execute(
             "SELECT user_id FROM landmark_agreed WHERE landmark_id=?", (lid,))}
 
-    # reset a retired Trainer
-    def reset_user(self, user, by):
+    # Retired Trainers. A player's record is kept under their Discord ID, which is never
+    # negative, so a retired Trainer's record moves to minus their number in `retired`. Every
+    # lookup by player then works for them too, and the player's next Trainer starts clean.
+    def retired(self, user):
+        """The retired Trainer behind a negative id, or None."""
+        return self.db.execute("SELECT * FROM retired WHERE id=?", (-user,)).fetchone()
+
+    def retired_all(self):
+        return self.db.execute("SELECT * FROM retired ORDER BY id DESC").fetchall()
+
+    def owner_at(self, user, message_id):
+        """Whose record a Board post about this player belongs to: the Trainer they played when
+        it was posted. The Board is read again at every start, so old posts must not reach the
+        player's next Trainer. A Discord message id holds the time it was sent."""
+        sent = datetime.fromtimestamp(((message_id >> 22) + 1420070400000) / 1000, timezone.utc)
+        for r in self.db.execute("SELECT id, at FROM retired WHERE user_id=? ORDER BY id", (user,)):
+            if sent <= datetime.fromisoformat(r["at"]):
+                return -r["id"]
+        return user
+
+    def reset_user(self, user, by, name=""):
+        """Retire this player's Trainer: keep their record under their own name, and leave the
+        player with none. Returns how many Stamps they had."""
         n = self.count(user)
         d = self.db
-        d.execute("DELETE FROM stamps WHERE user_id=?", (user,))
-        d.execute("DELETE FROM bynames WHERE user_id=?", (user,))
-        d.execute("DELETE FROM presses WHERE user_id=?", (user,))
-        d.execute("DELETE FROM scene_players WHERE user_id=?", (user,))
-        d.execute("DELETE FROM claims WHERE claimant=? AND passed=0", (user,))
-        d.execute("DELETE FROM meta WHERE k=?", (f"rung:{user}",))
-        d.execute("DELETE FROM job_choice WHERE user_id=?", (user,))
-        d.execute("DELETE FROM job_scenes WHERE user_id=?", (user,))
-        d.execute("DELETE FROM job_presses WHERE user_id=?", (user,))
-        d.execute("DELETE FROM job_claims WHERE claimant=? AND passed=0", (user,))
-        d.execute("DELETE FROM job_tells WHERE user_id=?", (user,))
-        d.execute("DELETE FROM meta WHERE k LIKE ?", (f"jobrank:{user}:%",))
-        d.execute("DELETE FROM meta WHERE k=?", (f"wayshrine:{user}",))
-        # Their next Trainer earns Master effects afresh. Landmarks belong to the island and stay,
-        # and so do the features and works of art in its halls.
-        d.execute("UPDATE master_uses SET user_id=0 WHERE user_id=? AND job IN ('Builder','Artist')", (user,))
-        d.execute("UPDATE master_uses SET target=NULL WHERE target=?", (user,))
-        d.execute("DELETE FROM master_also WHERE user_id=?", (user,))
-        d.execute("DELETE FROM master_uses WHERE user_id=?", (user,))
-        d.execute("DELETE FROM landmark_claims WHERE claimant=? AND passed=0", (user,))
-        d.execute("DELETE FROM asks WHERE author=? AND status='open'", (user,))
-        d.execute("UPDATE secrets SET status='dropped' WHERE status='open' AND (author=? OR wearer=?)",
-                  (user, user))
-        d.execute("DELETE FROM bets WHERE user_id=? AND book_id IN "
-                  "(SELECT id FROM books WHERE winner IS NULL)", (user,))
-        d.execute("INSERT INTO resets VALUES(?,?,?,?)", (user, by, n, now_iso()))
-        d.commit()
+        with d:
+            old = -d.execute("INSERT INTO retired(user_id,name,at) VALUES(?,?,?)",
+                             (user, name or "A retired Trainer", now_iso())).lastrowid
+            for table, col in (("stamps", "user_id"), ("bynames", "user_id"), ("awards", "user_id"),
+                               ("keepsakes", "user_id"), ("job_choice", "user_id"),
+                               ("job_scenes", "user_id"), ("job_tells", "user_id"),
+                               ("rival_results", "winner"), ("rival_results", "loser"),
+                               # Their next Trainer earns Master effects afresh and was never in
+                               # these works of art. The halls still show both.
+                               ("master_uses", "user_id"), ("master_uses", "target"),
+                               ("master_also", "user_id")):
+                d.execute(f"UPDATE {table} SET {col}=? WHERE {col}=?", (old, user))
+            d.execute("UPDATE rivalries SET status=CASE status WHEN 'rivals' THEN 'retired' ELSE 'withdrawn' END, "
+                      "closed_at=?, ended_by=? WHERE status IN ('rivals','asked') AND (asker=? OR other=?)",
+                      (now_iso(), user, user, user))
+            d.execute("UPDATE rivalries SET asker=? WHERE asker=?", (old, user))
+            d.execute("UPDATE rivalries SET other=? WHERE other=?", (old, user))
+            d.execute("DELETE FROM presses WHERE user_id=?", (user,))
+            d.execute("DELETE FROM scene_players WHERE user_id=?", (user,))
+            d.execute("DELETE FROM claims WHERE claimant=? AND passed=0", (user,))
+            d.execute("DELETE FROM meta WHERE k=?", (f"rung:{user}",))
+            d.execute("DELETE FROM job_presses WHERE user_id=?", (user,))
+            d.execute("DELETE FROM job_claims WHERE claimant=? AND passed=0", (user,))
+            d.execute("DELETE FROM meta WHERE k LIKE ?", (f"jobrank:{user}:%",))
+            d.execute("DELETE FROM meta WHERE k=?", (f"wayshrine:{user}",))
+            d.execute("DELETE FROM landmark_claims WHERE claimant=? AND passed=0", (user,))
+            d.execute("DELETE FROM asks WHERE author=? AND status='open'", (user,))
+            d.execute("UPDATE secrets SET status='dropped' WHERE status='open' AND (author=? OR wearer=?)",
+                      (user, user))
+            d.execute("DELETE FROM bets WHERE user_id=? AND book_id IN "
+                      "(SELECT id FROM books WHERE winner IS NULL)", (user,))
+            d.execute("INSERT INTO resets VALUES(?,?,?,?)", (user, by, n, now_iso()))
         return n
 
     # weekly backup, keeps the last 8
