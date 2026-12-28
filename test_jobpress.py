@@ -766,7 +766,7 @@ def test_entry_types_come_from_the_sheet():
     setup()
     kinds = bot.entry_types()
     assert kinds[:2] == ["Landmark (founders)", "Master Contest win"]
-    assert len(kinds) == 15, kinds
+    assert len(kinds) == 16, kinds
     assert "Writer - Biographer" in kinds
     assert not any(k.startswith("Rancher") for k in kinds)
 
@@ -780,7 +780,7 @@ def test_entry_types_fall_back_when_the_sheet_is_unreachable():
 
     bot.jobsheet = Broken()
     kinds = bot.entry_types()
-    assert len(kinds) == 15, kinds
+    assert len(kinds) == 16, kinds
     assert "Writer - Biographer" in kinds
     # and the safety net is exactly what the sheet would give
     setup()
@@ -801,8 +801,11 @@ def test_chronicle_rejects_a_kind_not_on_the_list():
 
 
 def test_chronicle_accepts_a_kind_from_the_sheet():
-    setup()
-    i = run_chronicle(User(CRAIG), "writer - biographer")      # typed in lower case
+    s = setup()
+    job_at(s, "Writer", 32)
+    i = Interaction(User(CRAIG))
+    asyncio.run(bot.chronicle_cmd.callback(i, kind="writer - biographer",      # typed in lower case
+                                           entry="a long enough line", named1=User(NELL)))
     assert "**Writer - Biographer**" in i.said(), i.said()     # normalised to the sheet's spelling
     assert i.response.view is not None
 
@@ -856,7 +859,7 @@ def test_profile_shows_a_wardens_shrine_and_tells():
     sel._values = ["S2"]
     asyncio.run(sel.callback(Interaction(User(CRAIG))))
     f = {x.name: x.value for x in run_profile(User(CRAIG)).response.embed.fields}
-    assert f["Jobs"].startswith("Shrinewarden - Tender of the Sea Shrine (now): 8 scenes, 24 more to "), f["Jobs"]
+    assert f["Jobs"].startswith("Shrinewarden - Tender of the Sea Shrine (now): 8 scenes, 16 more to "), f["Jobs"]
     assert "tide is turning" in f["Tells"]
 
 
@@ -968,7 +971,7 @@ def homegrown(level="3", region="Greenland"):
 def test_settled_in_ranks_up_at_six_and_twentyfour_in_the_home_region():
     s = setup(trainers=[homegrown()])
     job_at(s, "Rancher", 6)                    # Woods, Hill, City: in Greenland
-    assert any("Groom" in m for m in said), said
+    assert any("Drover" in m for m in said), said
     job_at(s, "Rancher", 18, base=7000)
     assert any("Yardmaster" in m for m in said), said
 
@@ -984,7 +987,7 @@ def test_settled_in_does_not_apply_outside_the_home_region():
 def test_settled_in_needs_class_level_three():
     s = setup(trainers=[homegrown(level="2")])
     job_at(s, "Rancher", 6)
-    assert not any("Groom" in m for m in said), said
+    assert not any("Drover" in m for m in said), said
 
 
 def test_settled_in_card_says_so():
@@ -1066,25 +1069,31 @@ def test_a_role_too_low_tells_the_player():
 
 # ---------- the Board ----------
 
-def run_board(user, kind, post="A long enough notice"):
+def run_board(user, kind, post="A long enough notice", **more):
     i = Interaction(user)
-    asyncio.run(bot.board_cmd.callback(i, kind=kind, post=post))
+    asyncio.run(bot.board_cmd.callback(i, kind=kind, post=post, **more))
     return i
 
 
-def test_board_takes_the_five_board_jobs_only():
-    setup()
+def test_board_takes_the_board_jobs_only():
+    s = setup()
+    for n, job in enumerate(("Musician", "Bookmaker", "Skywatcher", "Fixer")):
+        for k in range(32):      # straight into the store: these Trainers are Masters already
+            s.add_job_scene(CRAIG, job, NELL, f"{n}-{k}", 9000 + n * 100 + k)
     bot.BOARD_CHANNEL = 31
     bot.say = board_say
-    for kind in ("Builder - Master Builder", "Musician - Bandleader", "Bookmaker - Banker",
-                 "Skywatcher - Stormcaller", "Fixer - Patron"):
+    for kind, more in (("Musician - Bandleader", dict(region="Longfall")),
+                       ("Skywatcher - Stormcaller", dict(week="2027-01-11")),
+                       ("Fixer - Patron", dict(trainer=User(NELL)))):
         said.clear()
-        i = run_board(User(CRAIG), kind)
+        i = run_board(User(CRAIG), kind, **more)
         assert "Posted to the Board" in i.said(), (kind, i.said())
-    for kind in ("Smuggler - Free Trader", "Ranger - Old Hand", "Rancher - Yardmaster",
-                 "Writer - Biographer"):
+    for kind in ("Smuggler - Free Trader", "Ranger - Wayfinder", "Rancher - Yardmaster",
+                 "Builder - Master Builder", "Writer - Biographer"):
         i = run_board(User(CRAIG), kind)
         assert "not one of the Board's post kinds" in i.said(), kind
+    for kind in ("Looking for", "Offering"):      # anybody may ask for a scene
+        assert "Posted to the Board" in run_board(User(FINN), kind).said()
 
 
 class BoardMsg(Msg):
@@ -1169,7 +1178,7 @@ def test_profile_class_commitment_path_and_every_job():
     assert f["Path"] == "Innate"
     jobs = f["Jobs"].splitlines()
     assert jobs[0].startswith("Nurse - Aide (now): 0 scenes"), jobs
-    assert jobs[1].startswith("Writer - ") and ": 10 scenes, 22 more to " in jobs[1], jobs
+    assert jobs[1].startswith("Writer - ") and ": 10 scenes, 14 more to " in jobs[1], jobs
     assert f["Calendar Stamps"].startswith("0"), f["Calendar Stamps"]
     assert "Stamps" not in f
 
