@@ -386,14 +386,14 @@ def board_form(kind):
 
 
 async def board(interaction):
-    choices = [("I'm looking for a scene", board_form(B.SCENE_POSTS[0])),
-               ("I'm offering a scene", board_form(B.SCENE_POSTS[1]))]
+    choices = [("I'm offering a scene", board_form(B.SCENE_POSTS[0]))]
     choices += effect_choices(B.sheet.get(), interaction.user, job_data())
     if B.rowget(B.store.job_choice(interaction.user.id), "job") in prompts.PROMPTS:
         choices.append(("Give me a scene idea", runs(B.prompt_cmd)))
     if B.is_staff(interaction.user):
         choices.append(("Run an effect for an NPC", npc_effects))
-    await show(interaction, "**What would you like to put on the Board?**", choices)
+    await show(interaction, "**What would you like to put on the Board?**\n\nLooking for a scene? "
+               f"Post in <#{B.LOOKING_FOR_CHANNEL}> instead.", choices)
 
 
 # ---------- /chronicle ----------
@@ -517,7 +517,7 @@ def setup(bot_module):
     async def landmark_command(interaction: discord.Interaction):
         await landmark(interaction)
 
-    @tree.command(name="board", description="Look for a scene, offer one, or post for your Job", guild=guild)
+    @tree.command(name="board", description="Offer a scene, or post for your Job", guild=guild)
     async def board_command(interaction: discord.Interaction):
         await board(interaction)
 
