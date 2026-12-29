@@ -18,25 +18,6 @@ MAX_TELL_ROWS = 120 # the same guard for the tells blocks
 BIOME_CHOICE = "one biome of your choice"
 
 
-NO_CHRONICLE = ("does not go in the chronicle", "not go in the chronicle",
-                "nothing is written to the chronicle", "never goes in the chronicle")
-
-
-def posts_to_board(effect: str) -> bool:
-    """A Master effect that says to post it to the Board (such as a
-    Bookmaker's book). Read off the effect text, so a reworded Job follows the sheet."""
-    return "to the board" in (effect or "").lower()
-
-
-def writes_to_chronicle(effect: str) -> bool:
-    """Only used when a Job's Chronicle entry cell is blank. Reads it off the effect text so a
-    newly added Job still behaves sensibly before anybody fills the column in."""
-    e = (effect or "").lower()
-    if "chronicle" not in e:
-        return False
-    return not any(n in e for n in NO_CHRONICLE)
-
-
 @dataclass
 class Job:
     name: str
@@ -46,16 +27,11 @@ class Job:
     master: str
     effect: str
     ways: str            # reasons to turn up, questions to ask, details to add
-    chronicle: bool = True
 
     @property
     def picks_biome(self) -> bool:
         """True for a Job whose Where is 'One biome of your choice' (the Innkeeper)."""
         return BIOME_CHOICE in self.where.lower()
-
-    @property
-    def board(self) -> bool:
-        return posts_to_board(self.effect)
 
     def title(self, rank: int) -> str:
         return {1: self.rank1, 2: self.rank2, 3: self.master}.get(rank, self.rank1)
@@ -83,10 +59,6 @@ class JobData:
         low = (job or "").strip().lower()
         return [t for t in self.tells if t.job and t.job.lower() == low]
 
-    def board_kinds(self):
-        """The Board post kinds, one per Job whose Master effect posts to the Board."""
-        return [f"{j.name} - {j.master}" for j in self.jobs if j.board and j.master]
-
     def tell(self, tell_id):
         low = (tell_id or "").strip().lower()
         return next((t for t in self.tells if t.tell_id.lower() == low), None)
@@ -97,11 +69,6 @@ class JobData:
 
     def names(self):
         return [j.name for j in self.jobs]
-
-    def chronicle_kinds(self):
-        """The Chronicle entry kinds the Jobs contribute, named off the sheet so a renamed
-        Master title cannot leave the Chronicle's list stale."""
-        return [f"{j.name} - {j.master}" for j in self.jobs if j.chronicle and j.master]
 
 
 def _cell(row, i):
@@ -127,15 +94,8 @@ def parse(rows) -> JobData:
         if not name:
             break
         effect = _cell(r, 5)
-        flag = _cell(r, 7).lower()
-        if flag in ("yes", "y", "true"):
-            chron = True
-        elif flag in ("no", "n", "false"):
-            chron = False
-        else:
-            chron = writes_to_chronicle(effect)
         d.jobs.append(Job(name, _cell(r, 1), _cell(r, 2), _cell(r, 3),
-                          _cell(r, 4), effect, _cell(r, 6), chron))
+                          _cell(r, 4), effect, _cell(r, 6)))
     if not d.jobs:
         raise RuntimeError("Found the Job header row but no Jobs under it.")
     d.tells = parse_tells(rows) + parse_job_tells(rows)

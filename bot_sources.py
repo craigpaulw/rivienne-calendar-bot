@@ -6,7 +6,7 @@ import re
 import tokenize
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FILES = ["bot.py", "jobs.py", "logic.py", "store.py", "content.py", "roster.py", "dex.py"]
+FILES = ["bot.py", "jobs.py", "logic.py", "store.py", "content.py", "roster.py", "dex.py", "effects.py", "season.py"]
 
 
 def _strings():

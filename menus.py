@@ -13,6 +13,7 @@ import discord
 from discord import app_commands
 from discord.ui import Button, Label, Modal, Select, TextInput, UserSelect, View
 
+import effects
 import logic
 import prompts
 import season
@@ -25,11 +26,6 @@ STAFF = ("award", "keepsakes", "occasion", "stamp-reset", "season-start")
 
 LANDMARK_KIND = "Landmark (founders)"
 WIN_KIND = "Master Contest win"
-EFFECT_WORDS = {"Ranger": "Name a wild Pokémon", "Rancher": "Breed a Pokémon",
-                "Bookmaker": "Open my book", "Smuggler": "Pull off a heist",
-                "Costumer": "Disguise a Trainer", "Daredevil": "Start a race",
-                "Fixer": "Ask for a job to be done"}
-
 
 # ---------- forms ----------
 
@@ -204,6 +200,7 @@ async def scene(interaction):
     places = await listed(B.landmark_autocomplete, interaction)
     if places:
         choices.append(("Scene at a Landmark", landmark_scene_form(places)))
+    choices += effects.scene_choices(interaction)
     note = "" if stamps else "\nThere is no Stamp to claim here: nothing is on, or you already have it."
     await show(interaction, "**What does this scene count for?** Press each one that fits, one at a time. "
                             "Then another player who was in it presses **I was there**." + note, choices)
@@ -291,64 +288,13 @@ def effect_done(member, j):
 
 
 def effect_button(j):
-    """(label, what it opens) for one Job's Master effect."""
-    kind = f"{j.name} - {j.master}"
-    label = f"{j.name}: {EFFECT_WORDS.get(j.name, 'use my Master effect')}"
+    """(label, what it opens) for one Job's Master effect. The Researcher's is written, and the
+    others start something."""
     if j.name in season.CHOSEN_POKEMON_JOBS:
-        return label, pokemon_form(j.name)
-    if j.name == "Bookmaker":
-        return label, opens("Open my book", B.book_open, [
-            Box("question", "One question about the Season"),
-            Box("outcome1", "An answer and its odds", hint="Such as: Nell, 2 to 1"),
-            Box("outcome2", "Another answer and its odds"),
-            Box("outcome3", "A third, if you want one", required=False),
-            Box("outcome4", "A fourth, if you want one", required=False)])
-    if j.name == "Smuggler":
-        return label, opens("Pull off a heist", B.heist_pull, [
-            Box("what", "What did you take?",
-                hint="Such as: The Longfall bell. Never another player's, unless they agree."),
-            Box("place", "Where has it gone missing from?")])
-    if j.name == "Costumer":
-        return label, opens("Disguise a Trainer", B.disguise_make, [
-            Box("trainer", "Who are you dressing?", "people", hint="I ask them privately."),
-            Box("stranger", "The stranger's name"),
-            Box("about", "Who does the stranger seem to be?", "long", hint="One line.")])
-    if j.board:
-        return label, board_form(kind)
-    return label, entry_form(kind)
-
-
-def pokemon_form(job):
-    """Ranger and Rancher. The Pokémon is typed, and a near miss gets a list to pick from."""
-    ranger = job == "Ranger"
-    boxes = [Box("what", "The wild Pokémon" if ranger else "The Pokémon you are breeding", hint="Type its name."),
-             Box("trainer", "The Trainer in the scene with you", "people", required=not ranger,
-                 hint="Leave this empty to name the Pokémon first." if ranger else None)]
-    if not ranger:
-        boxes.append(Box("owner", "Who owns the Pokémon?", "people", hint="They have to agree."))
-
-    async def go(interaction):
-        async def send(inner, got):
-            got = {k: v for k, v in got.items() if v is not None}
-            low = got["what"].lower()
-            try:
-                rows = B.dexsheet.choices(job)
-                near = [] if B.dexsheet.find(job, got["what"])[0] else [r[0] for r in rows if low in r[0].lower()]
-            except Exception:
-                near = []                # the function says it can't read the list
-            if not near:
-                return await B.effect_cmd.callback(inner, job=job, **got)
-            near.sort(key=lambda n: (not n.lower().startswith(low), n))
-            await show(inner, "**Which one do you mean?**",
-                       [(n, runs(B.effect_cmd, job=job, **{**got, "what": n})) for n in near[:LIST_MAX]])
-        await interaction.response.send_modal(Form(interaction.user.id, EFFECT_WORDS[job], boxes, send))
-    return go
-
-
-def ending_form(title, command, by):
-    return opens(title, command, [
-        Box("how", "How did it end?", "long", hint="Two lines. This goes in the Chronicle for good."),
-        Box("by", by, "people", required=False, hint="Leave this empty if nobody did.")])
+        return f"{j.name}: {effects.WORDS[j.name][0]}", effects.pair_form(j.name)
+    if j.name in effects.WORDS:
+        return f"{j.name}: {effects.WORDS[j.name][0]}", effects.start_form(j.name)
+    return f"{j.name}: record my discovery", entry_form(f"{j.name} - {j.master}")
 
 
 def job_choices(member):
@@ -370,34 +316,23 @@ def job_choices(member):
             Box("helped_with", "What did you get them?", hint="In a few words.")])))
     if B.store.debts_held(uid) or B.store.debts_owed_by(uid) or (B.is_staff(member) and B.store.open_debts()):
         out.append(("Debts", debts))
-    if B.books_to_settle(member):
-        out.append(("Settle a book", settle))
-    if B.store.open_secret("heist", uid):
-        out.append(("My heist is over", ending_form("My heist is over", B.heist_caught, "Who caught you?")))
-    if B.store.open_secret("disguise", uid):
-        out.append(("The disguise is over",
-                    ending_form("The disguise is over", B.disguise_unmasked, "Who found out?")))
+    out += effects.mine(member)
     return out, effect_choices(c, member, data)
 
 
 def effect_choices(c, member, data):
-    """A button for each Master effect that is ready, and one to add to a written entry."""
+    """A button for each Master effect that is ready."""
     if not data:
         return []
     ours = data.jobs if B.exempt(c, member) else B.masters_held(c, member.id, data)
-    out = []
-    for j in ours:
-        if not (j.name == "Smuggler" and B.store.open_secret("heist", member.id)) and not effect_done(member, j):
-            out.append(effect_button(j))
-        if j.name in season.FOLLOW_UP_JOBS and B.store.master_uses(member.id, j.name):
-            out.append((f"{j.name}: add to my entry", entry_form(f"{j.name} - {j.master}", update=True)))
-    return sorted(out, key=lambda x: x[0])
+    return sorted((effect_button(j) for j in ours if not effect_done(member, j)), key=lambda x: x[0])
 
 
-async def settle(interaction):
-    await opens("Settle a book", B.book_settle, [
-        Box("happened", "What happened?", "list",
-            options=(await listed(B.outcome_autocomplete, interaction))[:LIST_MAX * 2])])(interaction)
+def entry_choices(member, data):
+    """A button for each Master effect that is over and has no Chronicle entry yet."""
+    return [(f"{j.name}: {h['title']}", entry_form(f"{j.name} - {j.master}")) for j in (data.jobs if data else [])
+            if j.name in effects.WORDS and j.name not in season.CHOSEN_POKEMON_JOBS
+            for h in [effects.to_write(member.id, j.name)] if h]
 
 
 def add_job_buttons(view, member):
@@ -438,29 +373,13 @@ async def landmark(interaction):
 # ---------- /board ----------
 
 def board_form(kind):
-    job = kind.split(" - ")[0] if " - " in kind else ""
-
-    async def go(interaction):
-        boxes = [Box("post", "What are you putting up?", "long")]
-        if job in season.BIG_WEEK_JOBS:
-            boxes.append(Box("week", "Which week?", "list", options=await listed(B.week_autocomplete, interaction)))
-            if not boxes[-1].options:
-                return await interaction.response.send_message(
-                    "Every week ahead is taken. Try again next week.", ephemeral=True)
-        if job == "Fixer":
-            boxes.append(Box("trainer", "Which Trainer is the job for?", "people"))
-        await opens(kind if not job else EFFECT_WORDS.get(job, kind), B.board_cmd, boxes, kind=kind)(interaction)
-    return go
+    return opens(kind, B.board_cmd, [Box("post", "What are you putting up?", "long")], kind=kind)
 
 
 async def board(interaction):
     choices = [("I'm looking for a scene", board_form(B.SCENE_POSTS[0])),
                ("I'm offering a scene", board_form(B.SCENE_POSTS[1]))]
-    data, c = job_data(), B.sheet.get()
-    for j in (B.masters_held(c, interaction.user.id, data) if data and not B.exempt(c, interaction.user)
-              else data.jobs if data else []):
-        if (j.board or j.name in B.SECRET_JOBS) and not effect_done(interaction.user, j):
-            choices.append(effect_button(j))
+    choices += effect_choices(B.sheet.get(), interaction.user, job_data())
     if B.rowget(B.store.job_choice(interaction.user.id), "job") in prompts.PROMPTS:
         choices.append(("Give me a scene idea", runs(B.prompt_cmd)))
     await show(interaction, "**What would you like to put on the Board?**", choices)
@@ -468,48 +387,26 @@ async def board(interaction):
 
 # ---------- /chronicle ----------
 
-def entry_form(kind, update=False):
-    """The form for one kind of Chronicle entry, asking only for what that kind needs."""
-    job = kind.split(" - ")[0] if " - " in kind else ""
-
+def entry_form(kind):
+    """The form for one kind of Chronicle entry."""
     async def go(interaction):
-        c, data = B.sheet.get(), job_data()
-        j = data.job(job) if data and job else None
         boxes = [Box("entry", "Your entry", "long", hint="Two lines. Entries are never edited, so read it twice.")]
         if kind == LANDMARK_KIND:
-            due = B.entries_due(c, interaction.user)
+            due = B.entries_due(B.sheet.get(), interaction.user)
             if not due:
                 return await interaction.response.send_message(
                     "There is no Landmark waiting for your entry.", ephemeral=True)
             boxes.insert(0, Box("place", "Which Landmark?", "list",
                                 options=[(lm["name"], lm["name"]) for lm in due][:LIST_MAX]))
-        # The first Trainer named is the one the effect is about, so that one has its own box.
-        about = j and not update and (season.effect_limit(j.effect) == "trainer" or job == "Mystic")
-        if about:
-            boxes.append(Box("about", "Whose fear or wish is it?" if job == "Mystic" else "Which Trainer is it about?",
-                             "people", hint="I ask them to agree first."))
-        if job == "Artist":
-            boxes.append(Box("others", "Whose Trainer or Pokémon is it about?", "people", required=False, most=3,
-                             hint="Leave empty if nobody's. They choose what it reveals, and have to agree."))
-        else:
-            boxes.append(Box("others", "Anyone else it names" if about else "Anyone it names", "people",
-                             required=False, most=2 if about else 3))
-        if not update and (job == "Caller" or job in season.HALL_JOBS or job in season.PLACE_JOBS):
-            boxes.append(Box("place", "The gathering's name" if job == "Caller" else
-                             f"Which hall or square is your {season.HALL_JOBS[job]} in?" if job in season.HALL_JOBS
-                             else f"Name your {season.PLACE_JOBS[job]}"))
-        if not update and job in season.PLACE_JOBS:
-            boxes.append(Box("region", "Where does it stand?", "list", options=[(n, n) for n in B.REGION_NAMES]))
+        boxes.append(Box("others", "Anyone it names", "people", required=False, most=3))
 
         async def send(inner, got):
-            named = [m for m in [got.pop("about", None), *(got.pop("others", None) or [])] if m]
-            named = list(dict.fromkeys(named))[:3]
+            named = list(dict.fromkeys(got.pop("others", None) or []))
             await B.chronicle_cmd.callback(
-                inner, kind=kind, update=update, **{f"named{n}": m for n, m in enumerate(named, 1)},
+                inner, kind=kind, **{f"named{n}": m for n, m in enumerate(named, 1)},
                 **{k: v for k, v in got.items() if v is not None})
         await interaction.response.send_modal(Form(
-            interaction.user.id, f"{job or kind}: add to it" if update else kind, boxes, send,
-            limits_of(B.chronicle_cmd)))
+            interaction.user.id, kind, boxes, send, limits_of(B.chronicle_cmd)))
     return go
 
 
@@ -519,9 +416,8 @@ async def chronicle(interaction):
     if B.entries_due(c, me):
         choices.append(("A Landmark I founded", entry_form(LANDMARK_KIND)))
     choices.append(("A Master Contest win", entry_form(WIN_KIND)))
-    writes = {j.name for j in data.jobs if j.chronicle} if data else set()
-    writes |= set(season.FOLLOW_UP_JOBS)
-    choices += [x for x in effect_choices(c, me, data) if x[0].split(":")[0] in writes]
+    choices += entry_choices(me, data)
+    choices += [x for x in effect_choices(c, me, data) if x[0].split(":")[0] not in effects.WORDS]
     await show(interaction, "**What are you recording?** An entry is for good. I show it to you before it goes in.",
                choices)
 
