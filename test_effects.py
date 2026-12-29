@@ -666,6 +666,67 @@ def test_a_contest_master_is_not_one_of_the_trainers():
     assert "not for a Contest Master" in i.text() and not effects.ids(w.hid, "in")
 
 
+def also_plays(w):
+    """Lists the World's player as staff who also play. Real IDs are longer than the tests' own."""
+    c = bot.sheet.get()
+    was, bot.plays_too = bot.plays_too, lambda _c: {w.uid} if _c is c else was(_c)
+    assert not bot.exempt(c, User(w.uid, staff=True))
+
+
+def for_npc(w, job, **got):
+    """Staff who also play run one from the button under /board."""
+    i = press(press(command("board", w.uid, staff=True), "Run an effect for an NPC"), f"{job}: ", **got)
+    w.job, w.hid = job, (w.s.haps(job=job) or [{"id": None}])[-1]["id"]
+    return i
+
+
+def test_staff_who_also_play_can_run_one_for_an_npc():
+    w = World("Captain")
+    also_plays(w)
+    week = effects.free_weeks()[0][1]
+    for_npc(w, "Captain", title="The Tern", body="North, past the ice.", week=week)
+    assert w.h["data"]["npc"] and not w.s.master_uses()
+    w.click(NELL, "join")
+    w.go(12)
+    i = Press(CRAIG, staff=True)
+    run(effects.found_form(w.h)(i))
+    fill(i, name="Tern Rock", what="A bare rock.", region=bot.REGION_NAMES[0])
+    assert w.s.landmark_named("Tern Rock") and not w.marks(CRAIG)          # the NPC found it
+    # and their own Trainer still has theirs, once
+    label = [x for x in command("job", CRAIG, staff=True).labels() if x.startswith("Captain: ")]
+    assert label
+    press(command("job", CRAIG, staff=True), "Captain: ", title="The Gull", body="South.", week=effects.free_weeks()[0][1])
+    assert len(w.s.master_uses(CRAIG, "Captain")) == 1
+    assert not [x for x in command("job", CRAIG, staff=True).labels() if x.startswith("Captain: ")]
+
+
+def test_an_npcs_ranger_fixer_and_big_one():
+    w = World("Ranger")
+    also_plays(w)
+    for_npc(w, "Ranger", mate=User(NELL), what="Ursaring")
+    w.click(NELL, "name", what="Snorlax")
+    assert w.h["status"] == "over" and not w.s.master_uses(CRAIG) and len(w.s.master_uses(target=NELL)) == 1
+    assert [x for x in command("job", CRAIG, staff=True).labels() if x.startswith("Ranger: ")]
+    for_npc(w, "Fixer", trainer=User(NELL), title="A seat at the table")
+    i = Press(NELL)
+    run(effects.HapButton("price", w.hid).callback(i))
+    fill(i, what="She can't swim.")
+    assert w.h["status"] == "open" and not w.s.master_uses(CRAIG)
+    for_npc(w, "Bookmaker", title="Harvest Cup", body="The old cup is back.")
+    assert effects.caller(w.h) is None                # their own Trainer may enter it, and win
+
+
+def test_an_npcs_discovery():
+    w = World("Captain")
+    also_plays(w)
+    i = press(press(command("board", CRAIG, staff=True), "Run an effect for an NPC"), "Researcher: ", entry="It hums in the rain.")
+    assert i.response.view and "for good" in i.text()
+    ts.confirm(i)
+    assert not w.s.master_uses(CRAIG)
+    assert "once you are a" in ts.call(bot.chronicle_cmd, User(CRAIG, staff=True), kind="Researcher - Professor",
+                                       entry="It hums in the rain.").said()
+
+
 if __name__ == "__main__":
     import traceback
     fails = 0

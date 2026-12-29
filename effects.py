@@ -472,7 +472,17 @@ async def announce(text, users=()):
 
 # ---------- starting one ----------
 
-def start_boxes(job, weeks, member):
+def earlier(job, member, npc, status=None):
+    """What they have already started: their own Trainer's, or an NPC's, never both."""
+    return [h for h in B.store.haps(job=job, author=member.id, status=status) if bool(h["data"].get("npc")) == npc]
+
+
+def caller(h):
+    """The Trainer who started it, or None when it was an NPC, so that staff's own Trainer can take part."""
+    return None if h["data"].get("npc") else h["author"]
+
+
+def start_boxes(job, weeks, member, npc=False):
     """The form for one effect. A form holds five boxes at most."""
     regions = [(n, n) for n in B.REGION_NAMES]
     where = Box("region", "Where is it?", "list", options=regions)
@@ -507,7 +517,7 @@ def start_boxes(job, weeks, member):
         "Innkeeper": [Box("title", "What is the house called?"),
                       Box("body", "What is it like, and why can nobody leave?", "long"), where],
     }[job]
-    if job == "Shrinewarden" and not B.store.haps(job=job, author=member.id):
+    if job == "Shrinewarden" and not earlier(job, member, npc):
         boxes.insert(1, Box("wayshrine", "Name the wayshrine you raise there"))
     if job == "Daredevil":
         old = courses()
@@ -524,24 +534,25 @@ def free_weeks():
             if not B.store.hap_in_week(d.isoformat())]
 
 
-def start_form(job):
+def start_form(job, npc=False):
     async def go(interaction):
+        for_npc = B.exempt(B.sheet.get(), interaction.user, npc)
         weeks = free_weeks() if is_big(job) else []
         if is_big(job) and not weeks:
             return await tell(interaction, "Every week ahead is taken. Try again next week.")
 
         async def done(inner, got):
-            await start(inner, job, got)
-        await form(WORDS[job][0], start_boxes(job, weeks, interaction.user), done,
+            await start(inner, job, got, npc)
+        await form(WORDS[job][0], start_boxes(job, weeks, interaction.user, for_npc), done,
                    {"body": (5, 600), "title": (3, 80), "route": (10, 600), "wayshrine": (3, 80)})(interaction)
     return go
 
 
-def start_block(member, j, got):
+def start_block(member, j, got, npc=False):
     """Why this effect can't start like this, or ''."""
     if not B.BOARD_CHANNEL:
         return "The Board channel is not set up yet. Ask a member of staff."
-    job, block = j.name, B.master_block(B.sheet.get(), member, j, B.jobsheet.get())
+    job, block = j.name, B.master_block(B.sheet.get(), member, j, B.jobsheet.get(), npc=npc)
     if block:
         return block
     if is_big(job) and got.get("week") not in {v for _n, v in free_weeks()}:
@@ -549,7 +560,7 @@ def start_block(member, j, got):
     new = got.get("wayshrine") or (got.get("title") if job in OPENS_PLACE else None)
     if new and taken(new):
         return f"There is already a place called **{words(new)}** on the island."
-    if job == "Smuggler" and B.store.haps(job=job, author=member.id, status="open"):
+    if job == "Smuggler" and earlier(job, member, npc, "open"):
         return "Your last theft is not over yet."
     if job == "Daredevil" and len(lines_of(got["route"])) != 4:
         return "Write the course on **four lines**: the start, two stops and the finish."
@@ -557,7 +568,7 @@ def start_block(member, j, got):
         who = got["trainer"]
         if who.id == member.id or who.bot:
             return "Name another player's Trainer."
-        if any(h["data"]["for"] == who.id for h in B.store.haps(job=job, author=member.id, status="asked")):
+        if any(h["data"]["for"] == who.id for h in earlier(job, member, npc, "asked")):
             return "You have already asked them, and they have not answered yet."
     return ""
 
@@ -571,14 +582,15 @@ def taken(name):
     return bool(there and there["stage"] != season.FORGOTTEN)
 
 
-async def start(interaction, job, got):
+async def start(interaction, job, got, npc=False):
     c, me = B.sheet.get(), interaction.user
+    npc = B.exempt(c, me, npc)
     try:
         j = B.jobsheet.get().job(job)
     except Exception:
         return await tell(interaction, "I can't read the Job list from the Character Sheet right now. Try again in a "
                                        "few minutes.")
-    block = start_block(me, j, got) if j else f"There is no {job} Job."
+    block = start_block(me, j, got, npc) if j else f"There is no {job} Job."
     if block:
         return await tell(interaction, block)
     await hold(interaction)
@@ -601,7 +613,9 @@ async def start(interaction, job, got):
     elif job == "Matchmaker":
         title = f"the week of {B.day_text(date.fromisoformat(got['week']))}"
     elif job == "Fixer":
-        return await ask_price(interaction, got["trainer"], title)
+        return await ask_price(interaction, got["trainer"], title, npc)
+    if npc:
+        d["npc"] = True
     hid = B.store.add_hap(job, me.id, title, body, got.get("region") or "", this_season(c),
                           got.get("week") or "", "booked" if is_big(job) else "open", d)
     try:
@@ -609,7 +623,7 @@ async def start(interaction, job, got):
     except Exception:
         B.store.drop_hap(hid)            # nothing is used up, and the week is free again
         raise
-    B.record_use(c, me, j, None, title)
+    B.record_use(c, me, j, None, title, npc)
     note = f"It is on the Board. {msg.jump_url}"
     if job == "Builder":
         await post_venue(B.store.hap(hid))
@@ -935,7 +949,8 @@ def found_form(h):
         B.store.set_hap(h["id"], data=d)
         B.store.add_landmark(name, got["region"], d["found"]["what"], h["author"], h["season"], season.MAPPED,
                              own_terms=True)
-        keep(h["author"], h, f"Found {name}, {got['region']}")
+        if caller(h):
+            keep(h["author"], h, f"Found {name}, {got['region']}")
         crew = ids(h["id"], "in")
         await tell(interaction, f"**{name}** is on the map.")
         await refresh(h["id"])
@@ -1015,10 +1030,10 @@ async def do_fate(interaction, h, n):
 
 # ---------- the Fixer ----------
 
-async def ask_price(interaction, who, title):
+async def ask_price(interaction, who, title, npc=False):
     c = B.sheet.get()
     hid = B.store.add_hap("Fixer", interaction.user.id, title, "", "", this_season(c), "", "asked",
-                          {"for": who.id})
+                          {"for": who.id, "npc": npc})
     view = discord.ui.View(timeout=None)
     view.add_item(HapButton("price", hid, "Pay with a secret", GREEN))
     view.add_item(HapButton("no", hid, "No thanks", GREY))
@@ -1045,14 +1060,16 @@ async def do_price(interaction, h, n):
         guild = B.bot.get_guild(B.GUILD_ID)
         fixer = guild.get_member(h["author"]) or await guild.fetch_member(h["author"])
         j = B.jobsheet.get().job("Fixer")
-        block = B.master_block(B.sheet.get(), fixer, j, B.jobsheet.get())     # used on somebody else meanwhile
+        npc = now_h["data"].get("npc", False)
+        block = "" if npc else B.master_block(B.sheet.get(), fixer, j, B.jobsheet.get())    # used on somebody else meanwhile
         if block:
             B.store.drop_hap(h["id"])
             return await tell(inner, "They can't do it any more. Your secret was not passed on.")
         now_h["data"]["secret"] = words(got["what"], 280)
         B.store.set_hap(h["id"], data=now_h["data"], status="open")
         await tell(inner, "It is done. They have your secret, and nobody else does.")
-        B.record_use(B.sheet.get(), fixer, j, h["data"]["for"], h["title"])
+        if not npc:
+            B.record_use(B.sheet.get(), fixer, j, h["data"]["for"], h["title"])
         await put_up(B.store.hap(h["id"]))
         await B.dm(h["author"], f"{tag(inner.user.id)} paid. It is on the Board as done. Their secret: {got['what']}\n**When "
                                 "you want your scene from them, run `/job` and press “Call in a secret”.**")
@@ -1323,13 +1340,13 @@ async def do_back(interaction, h, n):
     uid = interaction.user.id
     if h["status"] != "open":
         return await tell(interaction, "It is too late to back anybody.")
-    if uid == h["author"]:
+    if uid == caller(h):
         return await tell(interaction, "You called it, so you can't back anybody.")
 
     async def done(inner, got):
         if B.store.hap(h["id"])["status"] != "open":
             return await tell(inner, "It is too late to back anybody.")
-        if got["on"].id in (uid, h["author"]) or got["on"].bot:
+        if got["on"].id in (uid, caller(h)) or got["on"].bot:
             return await tell(inner, "Back another Trainer who is entered.")
         B.store.set_join(h["id"], uid, "back", dict(on=got["on"].id, dare=words(got["dare"], 150)))
         await tell(inner, f"You are backing {tag(got['on'].id)}. You can change it until the result is in.")
@@ -1390,7 +1407,7 @@ async def contest_result(message):
     low, winner = m["name"].strip().lower(), int(m["who"])
     for h in B.store.haps(job="Bookmaker", status="open"):
         t = h["title"].lower()
-        if (t in low or low in t) and message.created_at > datetime.fromisoformat(h["at"]) and winner != h["author"]:
+        if (t in low or low in t) and message.created_at > datetime.fromisoformat(h["at"]) and winner != caller(h):
             await settle_big_one(h, winner)
     return True
 
@@ -1520,7 +1537,7 @@ def pick_boxes(job):
             Box("owner", "Who owns it?", "people", hint="They have to agree, if it is not one of you two.")]
 
 
-def pair_form(job):
+def pair_form(job, npc=False):
     async def done(interaction, got):
         c, me, who = B.sheet.get(), interaction.user, got["mate"]
         try:
@@ -1528,7 +1545,7 @@ def pair_form(job):
         except Exception:
             return await tell(interaction, "I can't read the Job list from the Character Sheet right now. Try again in "
                                            "a few minutes.")
-        npc = B.exempt(c, me)
+        for_npc = B.exempt(c, me, npc)
 
         def block():
             if not B.BOARD_CHANNEL:
@@ -1537,9 +1554,11 @@ def pair_form(job):
                 return "Name another player's Trainer."
             if got.get("owner") and got["owner"].bot:
                 return "Name the player who owns it."
-            if any(h["status"] in ("asked", "owners") for h in B.store.haps(job=job, author=me.id)) and not npc:
+            if any(h["status"] in ("asked", "owners") for h in B.store.haps(job=job, author=me.id)
+                   if not h["data"].get("npc")) and not for_npc:
                 return "You have already asked somebody, and it is not settled yet. It lapses after a week."
-            return B.master_block(c, me, data.job(job), data) or met_block(c, [who.id] if npc else [me.id, who.id])
+            return B.master_block(c, me, data.job(job), data, npc=for_npc) or met_block(
+                c, [who.id] if for_npc else [me.id, who.id])
 
         async def then(inner, row):
             why = block()
@@ -1551,7 +1570,7 @@ def pair_form(job):
             where = f" in {logic.SUBREGION[row[2]]}" if row[2] else ""
             hid = B.store.add_hap(job, me.id, f"{B.name_of(inner.guild, me.id)} and {B.name_of(inner.guild, who.id)}{where}",
                                   "", "", this_season(c), "", "asked", {
-                                      "for": [me.id, who.id], "takes": [who.id] if npc else [me.id, who.id],
+                                      "npc": for_npc, "for": [me.id, who.id], "takes": [who.id] if for_npc else [me.id, who.id],
                                       "mate": who.id, "biome": row[2], "picks": {str(me.id): pick}})
             try:
                 msg = await put_up(B.store.hap(hid), f"<@{who.id}> **Name your Pokémon below.**", [who.id])
@@ -1630,14 +1649,14 @@ async def pair_agreed(hid):
     d, job, data = h["data"], h["job"], B.jobsheet.get()
     guild = B.bot.get_guild(B.GUILD_ID)
     master = guild.get_member(h["author"]) or await guild.fetch_member(h["author"])
-    why = B.master_block(c, master, data.job(job), data) or met_block(c, d["takes"])
+    why = (not d.get("npc") and B.master_block(c, master, data.job(job), data)) or met_block(c, d["takes"])
     if why:
         d["off"] = True
         B.store.set_hap(hid, data=d, status="over")
         await refresh(hid)
         return f"It can't go ahead now. {why}"
     for u in d["takes"]:          # each is counted, so neither can have another this Season
-        B.store.add_master_use(h["author"], job, B.season_now(c).number, u, d["picks"][str(u)]["species"])
+        B.store.add_master_use(0 if d.get("npc") else h["author"], job, B.season_now(c).number, u, d["picks"][str(u)]["species"])
     if job == "Rancher":
         B.store.set_hap(hid, status="open")
         await refresh(hid)
@@ -1707,7 +1726,7 @@ def mine(member):
 
 def winner_form(h):
     async def done(interaction, got):
-        if not plays(got["who"]) or got["who"].id == h["author"]:
+        if not plays(got["who"]) or got["who"].id == caller(h):
             return await tell(interaction, "Name the player whose Trainer won.")
         await tell(interaction, "Noted.")
         await settle_big_one(B.store.hap(h["id"]), got["who"].id)
@@ -1943,7 +1962,8 @@ async def season_end(h):
         if d.get("catcher"):
             d["fate"] = d.get("fate") or "It went back where it came from."
         else:
-            keep(me, h, f"Stole {h['title']} from {d['place']}, and got away with it")
+            if caller(h):
+                keep(me, h, f"Stole {h['title']} from {d['place']}, and got away with it")
             for u in d.get("helpers", []):
                 keep(u, h, f"Helped steal {h['title']} from {d['place']}")
         text = (f"**Nobody caught the thief.** {tag(me)} took **{h['title']}**, and it is theirs now." if not d.get("catcher")
