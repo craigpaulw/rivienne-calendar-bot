@@ -1082,7 +1082,7 @@ def run_board(user, kind, post="A long enough notice", **more):
     return i
 
 
-def test_anybody_may_ask_for_a_scene():
+def test_anybody_may_offer_a_scene():
     setup()
     bot.BOARD_CHANNEL = 31
     bot.say = board_say

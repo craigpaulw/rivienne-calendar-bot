@@ -41,6 +41,8 @@ CHRONICLE_CHANNEL = env_int("CHRONICLE_CHANNEL_ID")
 SCENES_CHANNEL = env_int("SCENES_CHANNEL_ID")
 # The Board (Craig, 13 December: there is only one). BOARD_CHANNEL_ID overrides it.
 BOARD_CHANNEL = env_int("BOARD_CHANNEL_ID") or 1580094008510783508
+# The #looking-for forum, where players ask for scenes (Craig, 29 December).
+LOOKING_FOR_CHANNEL = 1585904879065501707
 STAFF_ROLE = env_int("STAFF_ROLE_ID")
 GUILD = discord.Object(id=GUILD_ID) if GUILD_ID else None
 
@@ -1880,15 +1882,16 @@ async def chronicle_cmd(interaction: discord.Interaction, kind: str,
         allowed_mentions=discord.AllowedMentions.none())
 
 
-# ---------- the Board: anyone may look for a scene or offer one ----------
+# ---------- the Board: anyone may offer a scene ----------
 #
+# Asking for a scene goes in the #looking-for forum, never here (Craig, 29 December).
 # The Master effects go there too, from effects.py. Unlike the Chronicle, the Board is a notice
 # board: posts are current, not history.
 
-SCENE_POSTS = ["Looking for", "Offering"]
+SCENE_POSTS = ["Offering"]
 
 
-@app_commands.command(name="board", description="Ask for a scene, or offer one")
+@app_commands.command(name="board", description="Offer a scene")
 async def board_cmd(interaction: discord.Interaction, kind: str, post: app_commands.Range[str, 5, 600]):
     if not BOARD_CHANNEL:
         return await interaction.response.send_message(

@@ -363,9 +363,11 @@ def test_a_landmark_from_proposal_to_entry():
 
 def test_the_board_scene_posts():
     setup()
-    for label, title in (("I'm looking", "Looking for"), ("I'm offering", "Offering")):
-        press(command("board", CRAIG), label, post="A quiet walk by the sea")
-        assert title in said[-1]
+    i = command("board", CRAIG)
+    assert not any("looking" in label.lower() for label in i.labels())
+    assert f"<#{bot.LOOKING_FOR_CHANNEL}>" in i.text()
+    press(i, "I'm offering", post="A quiet walk by the sea")
+    assert "Offering" in said[-1]
 
 
 def test_rivals_from_asking_to_ending():
