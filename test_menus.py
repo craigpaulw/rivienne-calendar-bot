@@ -312,9 +312,19 @@ def job_names():
 
 def test_staff_can_use_any_effect_for_an_npc():
     setup()
-    i = command("job", MASTER, staff=True)
-    assert len([x for x in i.labels() if ":" in x]) == len(bot.jobsheet.get().jobs)
-    command("board", MASTER, staff=True), command("chronicle", MASTER, staff=True)
+    i = press(command("board", MASTER, staff=True), "Run an effect for an NPC")
+    assert len(i.labels()) == len(bot.jobsheet.get().jobs)
+    assert "Run an effect for an NPC" not in command("board", CRAIG).labels()
+
+
+def test_the_effects_menu_holds_only_jobs_you_are_a_master_of():
+    for uid, staff in ((CRAIG, False), (MASTER, True)):
+        s = setup()
+        master(s, uid, "Builder")
+        master(s, uid, "Captain", 31)                 # one scene short
+        for name in ("job", "board", "chronicle"):
+            seen = {x.split(":")[0] for x in command(name, uid, staff=staff).labels() if ":" in x}
+            assert seen == (set() if name == "chronicle" else {"Builder"}), (name, staff, seen)
 
 
 # ---------- the rest ----------

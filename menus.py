@@ -321,11 +321,20 @@ def job_choices(member):
 
 
 def effect_choices(c, member, data):
-    """A button for each Master effect that is ready."""
+    """A button for each Master effect that is ready, in the Jobs this Trainer is a Master of.
+    Staff see only their own too (Craig, 29 December): an NPC's are under /board."""
+    return sorted((effect_button(j) for j in B.masters_held(c, member.id, data) if not effect_done(member, j)),
+                  key=lambda x: x[0])
+
+
+async def npc_effects(interaction):
+    """Staff only: any Job's Master effect, run for an NPC."""
+    data = job_data()
     if not data:
-        return []
-    ours = data.jobs if B.exempt(c, member) else B.masters_held(c, member.id, data)
-    return sorted((effect_button(j) for j in ours if not effect_done(member, j)), key=lambda x: x[0])
+        return await interaction.response.send_message(
+            "I can't read the Job list from the Character Sheet right now. Try again in a few minutes.", ephemeral=True)
+    await show(interaction, "**Which NPC's Master effect are you running?** It is posted under your name.",
+               sorted((effect_button(j) for j in data.jobs), key=lambda x: x[0]), words="Pick the NPC's Job")
 
 
 def entry_choices(member, data):
@@ -382,6 +391,8 @@ async def board(interaction):
     choices += effect_choices(B.sheet.get(), interaction.user, job_data())
     if B.rowget(B.store.job_choice(interaction.user.id), "job") in prompts.PROMPTS:
         choices.append(("Give me a scene idea", runs(B.prompt_cmd)))
+    if B.exempt(B.sheet.get(), interaction.user):
+        choices.append(("Run an effect for an NPC", npc_effects))
     await show(interaction, "**What would you like to put on the Board?**", choices)
 
 
