@@ -1789,7 +1789,7 @@ def entries_due(c, member):
                  or (lm["stage"] == season.FORGOTTEN and not lm["epitaph"]))]
 
 
-def entry_rules(member, kind, entry, named, place):
+def entry_rules(member, kind, entry, named, place, npc=False):
     """(check, done, title) for one Chronicle entry. A Landmark's entry is its founders' to write,
     once when it is mapped and once if it is forgotten. A Researcher's is their discovery. Any other
     Job's says what came of its Master effect, once it is over. A Master Contest win has no rule
@@ -1843,14 +1843,15 @@ def entry_rules(member, kind, entry, named, place):
                 store.set_hap(h["id"], data={**h["data"], "entry": True})
         return check_over, done_over, kind
     # What is left is the Researcher: the entry is the discovery itself.
-    return (lambda: master_block(c, member, j, data)), (lambda: record_use(c, member, j, None, entry)), kind
+    return (lambda: master_block(c, member, j, data, npc=npc)), (
+        lambda: record_use(c, member, j, None, entry, npc)), kind
 
 
 @app_commands.command(name="chronicle", description="Write an entry in the Chronicle")
 async def chronicle_cmd(interaction: discord.Interaction, kind: str,
                         entry: app_commands.Range[str, 10, ENTRY_MAX],
                         named1: discord.Member = None, named2: discord.Member = None, named3: discord.Member = None,
-                        place: app_commands.Range[str, 3, 80] = None):
+                        place: app_commands.Range[str, 3, 80] = None, npc: bool = False):
     # The list is suggested, not enforced, by Discord, so check it here. An entry can never be
     # edited or removed, so a mistyped kind would be permanent.
     allowed = entry_types()
@@ -1861,7 +1862,7 @@ async def chronicle_cmd(interaction: discord.Interaction, kind: str,
             + "\n".join(f"- {k}" for k in allowed), ephemeral=True)
     named = [m.id for m in (named1, named2, named3) if m and not m.bot]
     typed = kind
-    check, done, kind = entry_rules(interaction.user, kind, entry, named, place)
+    check, done, kind = entry_rules(interaction.user, kind, entry, named, place, npc)
     block = check()
     if block:
         return await interaction.response.send_message(
@@ -1870,7 +1871,7 @@ async def chronicle_cmd(interaction: discord.Interaction, kind: str,
     # A Job's entry can't be about another player's Trainer unless they agree.
     others = [n for n in dict.fromkeys(named) if n != interaction.user.id]
     ask = None
-    if others and " - " in kind and not exempt(sheet.get(), interaction.user):
+    if others and " - " in kind and not exempt(sheet.get(), interaction.user, npc):
         ask = dict(kind=typed, entry=entry, named=named, place=place)
         preview += "Everyone it names has to agree first, so I'll ask them here. "
     await interaction.response.send_message(
@@ -2233,14 +2234,15 @@ def effect_state(user_id, j, number):
     return "ready"
 
 
-def exempt(c, member):
-    """A Contest Master who does not also play is posting for the game, not for a Trainer."""
-    return is_staff(member) and member.id not in plays_too(c)
+def exempt(c, member, npc=False):
+    """A Contest Master who does not also play is posting for the game, not for a Trainer. One
+    who does is too, when they say it is for an NPC."""
+    return is_staff(member) and (npc or member.id not in plays_too(c))
 
 
-def master_block(c, member, j, data, target=None):
+def master_block(c, member, j, data, target=None, npc=False):
     """Why this player cannot use this Master effect now, or '' if they can."""
-    if exempt(c, member):
+    if exempt(c, member, npc):
         return ""
     if all(m.name != j.name for m in masters_held(c, member.id, data)):
         return (f"That is a Master's effect. You can use it once you are a **{j.master}**, the top "
@@ -2262,8 +2264,8 @@ def master_block(c, member, j, data, target=None):
     return ""
 
 
-def record_use(c, member, j, target=None, what=""):
-    if not exempt(c, member):
+def record_use(c, member, j, target=None, what="", npc=False):
+    if not exempt(c, member, npc):
         store.add_master_use(member.id, j.name, season_now(c).number, target, what)
 
 

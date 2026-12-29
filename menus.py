@@ -287,14 +287,14 @@ def effect_done(member, j):
     return season.used_up(limit, used, B.season_now(B.sheet.get()).number)
 
 
-def effect_button(j):
+def effect_button(j, npc=False):
     """(label, what it opens) for one Job's Master effect. The Researcher's is written, and the
     others start something."""
     if j.name in season.CHOSEN_POKEMON_JOBS:
-        return f"{j.name}: {effects.WORDS[j.name][0]}", effects.pair_form(j.name)
+        return f"{j.name}: {effects.WORDS[j.name][0]}", effects.pair_form(j.name, npc)
     if j.name in effects.WORDS:
-        return f"{j.name}: {effects.WORDS[j.name][0]}", effects.start_form(j.name)
-    return f"{j.name}: record my discovery", entry_form(f"{j.name} - {j.master}")
+        return f"{j.name}: {effects.WORDS[j.name][0]}", effects.start_form(j.name, npc)
+    return f"{j.name}: record my discovery", entry_form(f"{j.name} - {j.master}", npc)
 
 
 def job_choices(member):
@@ -328,13 +328,13 @@ def effect_choices(c, member, data):
 
 
 async def npc_effects(interaction):
-    """Staff only: any Job's Master effect, run for an NPC."""
+    """Staff only: any Job's Master effect, run for an NPC. It never uses up their own Trainer's."""
     data = job_data()
     if not data:
         return await interaction.response.send_message(
             "I can't read the Job list from the Character Sheet right now. Try again in a few minutes.", ephemeral=True)
     await show(interaction, "**Which NPC's Master effect are you running?** It is posted under your name.",
-               sorted((effect_button(j) for j in data.jobs), key=lambda x: x[0]), words="Pick the NPC's Job")
+               sorted((effect_button(j, npc=True) for j in data.jobs), key=lambda x: x[0]), words="Pick the NPC's Job")
 
 
 def entry_choices(member, data):
@@ -391,14 +391,14 @@ async def board(interaction):
     choices += effect_choices(B.sheet.get(), interaction.user, job_data())
     if B.rowget(B.store.job_choice(interaction.user.id), "job") in prompts.PROMPTS:
         choices.append(("Give me a scene idea", runs(B.prompt_cmd)))
-    if B.exempt(B.sheet.get(), interaction.user):
+    if B.is_staff(interaction.user):
         choices.append(("Run an effect for an NPC", npc_effects))
     await show(interaction, "**What would you like to put on the Board?**", choices)
 
 
 # ---------- /chronicle ----------
 
-def entry_form(kind):
+def entry_form(kind, npc=False):
     """The form for one kind of Chronicle entry."""
     async def go(interaction):
         boxes = [Box("entry", "Your entry", "long", hint="Two lines. Entries are never edited, so read it twice.")]
@@ -414,7 +414,7 @@ def entry_form(kind):
         async def send(inner, got):
             named = list(dict.fromkeys(got.pop("others", None) or []))
             await B.chronicle_cmd.callback(
-                inner, kind=kind, **{f"named{n}": m for n, m in enumerate(named, 1)},
+                inner, kind=kind, npc=npc, **{f"named{n}": m for n, m in enumerate(named, 1)},
                 **{k: v for k, v in got.items() if v is not None})
         await interaction.response.send_modal(Form(
             interaction.user.id, kind, boxes, send, limits_of(B.chronicle_cmd)))
